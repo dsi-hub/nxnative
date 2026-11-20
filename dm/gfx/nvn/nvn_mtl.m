@@ -1651,22 +1651,29 @@ static void rc_gpu_write(uint64_t dst, uint64_t n) {
 // Counting starts at the first reset or, for a game that never resets, at the first report: the GPU's counter runs from the queue's creation, so such a game reads end - begin of two reports around each query
 // (Red Dead Redemption's character occlusion queries: counting used to start only at a reset, so every report was 0 and the bodies of characters a few metres away were dropped).
 // (Previously always wrote 0: occlusion query = 'fully occluded', campfires / light sources got culled - the character select screen calls ResetCounter 21 times per frame)
-// kid-with-sword-remake L7.9: a samples-passed record whose count reads 0 when its report is encoded (never written, or a 0 left from an earlier answer in that slot) gets a count of 1,
-// so a game that reads it before the submission completes reads "visible", not "occluded" (DM_NVN_VIS_PROVISIONAL, on by default; 0 = off). A first version took only never-written
-// records (count and timestamp 0): the body still vanished on a later start, the slot holding an earlier 0. A non-zero count is left, so a game that uses the number itself (a glare's
-// strength) reads the last real one. The host writes the count only at completion, and a submission can
-// complete several frames after the game encoded it (more than half a second during an area load). Ocarina of Time wraps a Goku mod's body, one 20,598-index mesh, in a query: on some
-// starts the game stopped drawing it from the first frames on (no draw, so no query again: the body stayed invisible all session), while every other piece of Link drew. The completion
-// still writes the real count over it, so an occluded object is drawn for at most the frames until then
-static uint64_t g_vis_prov;
-static void vis_provisional(uint64_t ad) {
-    static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_VIS_PROVISIONAL"); on = !(e && !strcmp(e, "0")); if (!on) MLOG("DM_NVN_VIS_PROVISIONAL=0: a samples-passed record reads 0 until its submission completes"); }
-    if (!on || !ad || (ad & 7)) return;
+// kid-with-sword-remake L7.9: a samples-passed record that could be read stale gets a count of 1 when the game records its report (nvnCommandBufferReportCounter, on the game's
+// thread: mtl_vis_report_recorded), so a game that reads it before the host has written the answer reads "visible", not "occluded" (DM_NVN_VIS_PROVISIONAL, on by default; 0 = off).
+// The host writes a report's count only when its submission completes, and its replay runs behind the game's recording: Ocarina of Time wraps a Goku mod's body (one 20,598-index
+// mesh) in a query, and on some starts read a 0 early, culled the body and never queried it again, so it stayed invisible all session while every other piece of Link drew. Setting the
+// count when the report was encoded on the submit thread came too late (131,072 corrections in a session, and the body still vanished): the game had read the record already.
+// Only a count of 0 that may be stale is replaced: one never written (count and timestamp 0), or one whose previous report on that record has not completed yet (g_vis_pend, by
+// address; a collision counts as pending). A 0 the last completed report wrote stays, so an object that really is hidden stays culled. The completion writes the real count over it
+static uint64_t g_vis_prov; static _Atomic int32_t g_vis_pend[4096];
+static unsigned vis_ph(uint64_t a) { return (unsigned)(((a >> 4) * 0x9E3779B97F4A7C15ull) >> 52); }
+static int vis_prov_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_VIS_PROVISIONAL"); on = !(e && !strcmp(e, "0")); if (!on) MLOG("DM_NVN_VIS_PROVISIONAL=0: a samples-passed record holds what it held until its submission completes"); } return on; }
+void mtl_vis_report_recorded(uint64_t ad) {
+    if (!ad || (ad & 7) || !vis_prov_on()) return;
+    int32_t pend = atomic_fetch_add_explicit(&g_vis_pend[vis_ph(ad)], 1, memory_order_acq_rel);
     uint64_t rec[2]; vm_size_t got = 0;
     if (vm_read_overwrite(mach_task_self(), (vm_address_t)ad, sizeof rec, (vm_address_t)rec, &got) || got != sizeof rec) return;   // not readable: leave it to the completion
-    if (rec[0]) return;   // a count already there (this query's last answer, or a slot's earlier one) is left: only a 0 can cull
+    if (rec[0] || (rec[1] && pend <= 0)) return;   // a count, or a 0 its last completed report wrote
     uint64_t one = 1; memcpy((void *)ad, &one, sizeof one);
-    if (g_vis_prov++ < 4 || !(g_vis_prov & (g_vis_prov - 1))) MLOG("occlusion queries: record %#llx read 0 (%s), reads 1 (visible) until its submission completes (%llu so far)", (unsigned long long)ad, rec[1] ? "an earlier answer" : "never written", (unsigned long long)g_vis_prov);
+    if (g_vis_prov++ < 4 || !(g_vis_prov & (g_vis_prov - 1))) MLOG("occlusion queries: record %#llx read 0 (%s), reads 1 (visible) until its report completes (%llu so far)", (unsigned long long)ad, rec[1] ? "its previous report still running" : "never written", (unsigned long long)g_vis_prov);
+}
+static void vis_report_done(uint64_t ad) {   // a report's answer written (post_run): one fewer pending on that record
+    if (!ad || (ad & 7)) return;
+    _Atomic int32_t *c = &g_vis_pend[vis_ph(ad)]; int32_t v = atomic_load_explicit(c, memory_order_relaxed);
+    while (v > 0 && !atomic_compare_exchange_weak_explicit(c, &v, v - 1, memory_order_acq_rel, memory_order_relaxed)) {}
 }
 typedef struct { void *buf; uint32_t slot; } vis_slot;
 typedef struct { int n; vis_slot s[]; } vis_list;
@@ -3018,7 +3025,7 @@ static void post_run(post_rec *r, uint64_t c0, uint64_t c1) {
             if (ops[i].mode == VIS_ZERO) { g_vis_acc = 0; continue; }
             vis_list *l = ops[i].vis;
             for (int k = 0; k < l->n; k++) { g_vis_acc += ((const uint64_t *)((__bridge id<MTLBuffer>)l->s[k].buf).contents)[l->s[k].slot]; CFRelease(l->s[k].buf); }
-            free(l); if (ops[i].mode == VIS_REPORT) { uint64_t rec[2] = {g_vis_acc, gpu_ticks()}; memcpy((void *)ops[i].addr, rec, sizeof rec); }
+            free(l); if (ops[i].mode == VIS_REPORT) { uint64_t rec[2] = {g_vis_acc, gpu_ticks()}; memcpy((void *)ops[i].addr, rec, sizeof rec); vis_report_done(ops[i].addr); }
         }
         else { uint64_t t = rep_ticks(&ops[i], sc, seg_last, c0, c1, off), rec[2] = {0, t}; memcpy((void *)ops[i].addr, rec, sizeof rec); }   // a timestamp report's counter field is 0, as on the GPU (see rc_value)
     }
@@ -19200,7 +19207,6 @@ void mtl_exec(const uint8_t *p) {
                     if (!g_vis_on) {   // a report with no reset before it: the counter runs from the queue's creation, so counting starts here (Occlusion queries)
                         g_vis_on = 1; g_vis_counting = 1; occ_reset(0); MLOG("occlusion queries: samples passed reported with no ResetCounter before it: counting from this report");
                         if (g_enc && !g_enc_has_vis) { PD("M %llu occlusion query counting starts at a report: render pass split here", g_stat_pass); rp_end(); } }
-                    vis_provisional(ad);   // a record never written yet reads "visible" until the completion writes the count (L7.9)
                     hw_note(ad); occ_report(ad); post((post_op){3, NULL, VIS_REPORT, 0, ad, (uint32_t)t, vis_snapshot()}); vis_clear(); vis_need_scan(p + h.size); }   // written at completion, as a counter report
                 else mtl_sub_counter(ad, (uint32_t)t);
                 break; }
