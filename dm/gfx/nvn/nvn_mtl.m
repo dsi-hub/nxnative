@@ -5904,7 +5904,62 @@ static void *tex_mtl_resolve(const tex_t *ct, int *in_storage, id<MTLTexture> __
 // The frame hook samples every 300 frames. For the first 400 reports, a change of at least 64 MB in resident or GPU allocated memory also triggers a report. After 400 reports, log every 3000 frames.
 // All integers (the frame hook runs on the guest thread's small stack, so no floating-point formatting).
 static _Atomic uint64_t g_gptr_bindings, g_gptr_reads, g_gptr_added, g_gptr_bytes;   // gmem_discover: bindings with sources, readable words, newly addressed logical pool/run ranges and bytes
+// kid-with-sword-remake L7.7 test (DM_NVN_PREREAD=1, off by default): read a resource's guest memory back in the background as soon as the game sets it up. With the guest in files
+// (DM_GUEST_FILE) iOS writes what a load put into memory out to the files and may drop it from RAM; the GPU then needs it resident, and making it resident read it back from storage on the
+// submit thread in one go: an iPhone 18 Pro's first area load (L7.6 log) stopped 2.8 s in one frame that read 882 MB, then 0.9 and 0.8 s. Here each buffer and texture (hle_nvn.c
+// nvnBufferInitialize, nvnTextureInitialize: in a pool the CPU can reach, so with the game's data in it) asks the kernel to read its range ahead (madvise MADV_WILLNEED) on a utility
+// queue, while the load runs on. Advice only: nothing reads or writes the memory here, a range freed meanwhile only makes the call fail, and the GPU's view is unchanged. Ranges past
+// PREREAD_MAX are left out (a large pool read whole would crowd out what a load needs). The census line every 600 frames says how much was asked and how long the calls took
+enum { PREREAD_MAX = 64u << 20 };
+static int g_preread = -1; static _Atomic uint64_t g_preread_n, g_preread_bytes, g_preread_ns, g_preread_fail;
+static int preread_on(void) { if (g_preread < 0) { const char *e = getenv("DM_NVN_PREREAD"); g_preread = e && atoi(e) > 0; if (g_preread) MLOG("DM_NVN_PREREAD=1: buffers and textures are read ahead in the background when the game sets them up"); } return g_preread; }
+void mtl_preread(const void *mem, uint64_t size) {
+    if (!mem || !size || size > PREREAD_MAX || !preread_on()) return;
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("dm.preread", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)); });
+    uintptr_t pg = (uintptr_t)getpagesize(), a = (uintptr_t)mem & ~(pg - 1), b = ((uintptr_t)mem + size + pg - 1) & ~(pg - 1);
+    atomic_fetch_add(&g_preread_n, 1); atomic_fetch_add(&g_preread_bytes, b - a);
+    dispatch_async(q, ^{
+        uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (madvise((void *)a, b - a, MADV_WILLNEED)) atomic_fetch_add(&g_preread_fail, 1);
+        atomic_fetch_add(&g_preread_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0);
+    });
+}
+static void preread_report(unsigned long long frame) {
+    if (g_preread <= 0) return;
+    MLOG("[preread] up to frame %llu: %llu ranges, %.0f MB asked to be read ahead, %.1f ms in the calls, %llu failed (range gone)", frame, (unsigned long long)atomic_load(&g_preread_n),
+         atomic_load(&g_preread_bytes) / 1048576.0, atomic_load(&g_preread_ns) / 1e6, (unsigned long long)atomic_load(&g_preread_fail));
+}
+// The pools in the residency set and why (L7.2.1, diagnostic, every 600 frames): a pool's zero-copy buffer in the set wires every page of it, and on an iPhone that is charged to the app's
+// footprint (the graphics ledger: 2.4-3.9 GB of Ocarina of Time's 3.4-5.2 GB on an iPhone 18 Pro). n_tex_reads / n_other: the first lookups of each pool by texture uploads and by
+// everything else (draw bindings, copies, the raw memory table); a pool only texture uploads reached holds what the GPU samples from host textures, not from the pool
+static void pool_census(unsigned long long frame) {
+    enum { TOP = 8 };
+    uint64_t nb = 0, rb = 0, rb_tex = 0, rb_addr = 0, big_b = 0; int n = 0, nr = 0, nr_tex = 0, nr_addr = 0;
+    struct { uint64_t size; uint32_t t, o; int reach, addr; double age; } top[TOP] = {{0}}; int ntop = 0;
+    pthread_mutex_lock(&g_mu);
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    for (int i = 0; i < g_npool; i++) { const pool_ent *e = &g_pools[i]; uint64_t z = e->hi - e->lo; n++; nb += z;
+        if (!e->res) continue;
+        int addr = addr_meets(e->lo, e->hi); nr++; rb += z;
+        if (!e->n_other) { nr_tex++; rb_tex += z; }
+        if (addr) { nr_addr++; rb_addr += z; }
+        int k = ntop < TOP ? ntop++ : TOP - 1;
+        if (k == TOP - 1 && ntop == TOP && top[k].size >= z) continue;
+        top[k].size = z; top[k].t = e->n_tex_reads; top[k].o = e->n_other; top[k].reach = e->reach; top[k].addr = addr; top[k].age = (now - e->born) / 1e9;
+        for (int j = k; j > 0 && top[j].size > top[j - 1].size; j--) { __typeof__(top[0]) x = top[j]; top[j] = top[j - 1]; top[j - 1] = x; } }
+    for (int i = 0; i < g_nbig; i++) big_b += g_big[i].hi - g_big[i].lo;
+    int nbig = g_nbig;
+    pthread_mutex_unlock(&g_mu);
+    char t[1024]; size_t o = 0;
+    for (int i = 0; i < ntop && o < sizeof t - 96; i++)
+        o += (size_t)snprintf(t + o, sizeof t - o, "%s%.0f MB (uploads %u / other %u%s%s, %.0f s old)", i ? "; " : "", top[i].size / 1048576.0, top[i].t, top[i].o,
+                              top[i].addr ? ", address given out" : "", top[i].reach == REACH_WHOLE ? ", whole large pool" : top[i].reach == REACH_SHORT ? ", chunk" : "", top[i].age);
+    MLOG("[pools] frame %llu: %d pool buffers %.0f MB, %d in the residency set %.0f MB (only texture uploads reached %d of them, %.0f MB; with an address the game gave out %d, %.0f MB); large pools %d, %.0f MB; largest held: %s",
+         frame, n, nb / 1048576.0, nr, rb / 1048576.0, nr_tex, rb_tex / 1048576.0, nr_addr, rb_addr / 1048576.0, nbig, big_b / 1048576.0, ntop ? t : "none");
+}
 void mtl_mem_stat(unsigned long long frame, unsigned long long rss_mb) {
+    if (!(frame % 600)) { pool_census(frame); preread_report(frame); }
     static unsigned long long last_rss, last_gpu, last_frame; static int lines; unsigned long long gpu = (unsigned long long)(g_dev.currentAllocatedSize >> 20);
     unsigned long long dr = rss_mb > last_rss ? rss_mb - last_rss : last_rss - rss_mb, dg = gpu > last_gpu ? gpu - last_gpu : last_gpu - gpu;
     int sparse = lines >= 400;
