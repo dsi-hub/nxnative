@@ -15,7 +15,7 @@ pad_layout	full
 pad_theme	glass
 
 # ---- Versions ----
-build	v131072	v131072	main=e0f3ccfaf50065ae4ea01eb5aeb13b1a	subsdk0=b0110087a7b339ef74588d3bd0b4dd5d	sdk=1643a838814f9c10c696f930ed681e7f
+build	v131072	1.1.1	main=e0f3ccfaf50065ae4ea01eb5aeb13b1a	subsdk0=b0110087a7b339ef74588d3bd0b4dd5d	sdk=1643a838814f9c10c696f930ed681e7f
 package	v131072
 shader_versions	v131072
 
@@ -34,6 +34,7 @@ zip_store	.zs:.bwav:.webm:.metallib
 # HookLink VX1rc_6: 16 GB. After long sessions of area changes (teleporting) the game had mapped up to +7.75 GB of the 8 GB on an iPhone 18 Pro Max (VX1rc_4, rc_5: 6.5-7.25 GB
 # held), and the Master Sword's cutscene waited on its white screen again with nothing refused: the address space, not the memory, ran out. Addresses cost nothing until mapped (the
 # guest files are sparse); mem_reserve grows by the same 8 GB, so the heap region stays 8 GB
+# nxnative main (2026-11-22) uses 8 GiB and the map limit on: at 4 GiB the Chamber of Sages transition ran out of room for a 50 MiB region (#3103). HookLink keeps 16 GB and the limit off (the Master Sword, VX1rc_6)
 mem_reserve	0x620000000
 mem_alias	0x400000000
 mem_map_limit	off

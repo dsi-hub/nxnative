@@ -14,6 +14,7 @@ private func info(_ key: String) -> Any? { Bundle.main.object(forInfoDictionaryK
 /// Cloud saves too). The host brings the save in from there when the game starts and
 /// sends it there after each save (dm/host/save_sync.h); the folder is a bookmark (CloudSaves.m).
 private struct CloudSavesSection: View {
+    let checking: Bool
     @State private var folder: String = ""
     @State private var note: String = ""
     @State private var picking = false
@@ -27,6 +28,7 @@ private struct CloudSavesSection: View {
                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Button(folder.isEmpty ? "Choose a folder in iCloud Drive…" : "Choose a different folder…") { picking = true }
+                .disabled(checking)
                 // The sheet sits on the button, not on the Section: SwiftUI hands a Section's modifiers to every row, so one tap presented a picker per row and they invalidated each other (LNPANDY/NX2Apple#315).
                 .sheet(isPresented: $picking) {
                     DocumentPicker(types: [.folder]) { url in
@@ -43,6 +45,7 @@ private struct CloudSavesSection: View {
                 Button("Turn off cloud saves", role: .destructive) {
                     dm_clear_cloud_saves(); refresh(); note = ""
                 }
+                .disabled(checking)
             }
         } footer: {
             Text(note.isEmpty
@@ -56,7 +59,7 @@ private struct CloudSavesSection: View {
         var stale: ObjCBool = false
         folder = dm_cloud_saves_path(&stale) ?? ""
         if stale.boolValue && folder.isEmpty {
-            note = "The folder you chose before is no longer readable (the app was signed differently). Please choose it again."
+            note = "The folder you chose before is no longer readable. Please choose it again."
         }
     }
 }
@@ -625,7 +628,7 @@ private struct LauncherView: View {
                 words("Sends the log of your last game session (HookLink-last-game-session.txt), and of this launch. Share both when something looked or ran wrong in the game.")
                 HLRow(title: "Export game log", value: "", chosen: true) { exportLog() }
             case "cloud":
-                List { CloudSavesSection() }.listStyle(.insetGrouped).scrollContentBackground(.hidden).frame(height: 230)
+                List { CloudSavesSection(checking: checking) }.listStyle(.insetGrouped).scrollContentBackground(.hidden).frame(height: 230)
             case "editor":
                 words("Change rupees, hearts, magic, ammo, bag sizes, small keys, bottles and items in your saves. Your saves are copied to save-backups before every change. The save rules are OOT SW2SE's, by Traiver.")
                 HLRow(title: "Open the inventory manager", value: "", chosen: true) { editing = true }

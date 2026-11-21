@@ -75,7 +75,7 @@ class LauncherSettingsTests(unittest.TestCase):
     def test_iphone_switches_only_on_the_iphone(self):   # the frame-rate counter and touch feedback are the iOS front end's (front_ios.m, DmGamepad.m)
         ios, mac = build(BOTW, 'nvn'), build(BOTW, 'nvn', 'mac')
         self.assertEqual(build(BOTW, 'nvn', 'ios').keys(), ios.keys())   # ios when unset
-        self.assertEqual(set(ios) - set(mac), {'DM_SHOW_FPS', 'DM_SHOW_HEAT_BATTERY', 'DM_MIC', 'DM_TOUCH_HAPTICS', 'DM_PICTURE_FIT', 'DM_PAD_THEME', 'DM_PAD_OPACITY', 'DM_WIDE_VIEW', 'DM_WIDE_HUD', 'DM_QOS_MAP', 'DM_QOS_BG', 'DM_THERMAL_CAP'})   # with HookLink's iPhone rows: Wide view's HUD, the QoS map and its background threads, the thermal cap
+        self.assertEqual(set(ios) - set(mac), {'DM_SHOW_FPS', 'DM_SHOW_HEAT_BATTERY', 'DM_MIC', 'DM_MIC_GAIN', 'DM_TOUCH_HAPTICS', 'DM_PICTURE_FIT', 'DM_PAD_THEME', 'DM_PAD_OPACITY', 'DM_WIDE_VIEW', 'DM_WIDE_HUD', 'DM_QOS_MAP', 'DM_QOS_BG', 'DM_THERMAL_CAP'})   # with HookLink's iPhone rows: Wide view's HUD, the QoS map and its background threads, the thermal cap
         self.assertIn('DM_RUMBLE', mac); self.assertIn('DM_METAL_HUD', mac)
         self.assertEqual(set(mac) - set(ios), {'DM_FULLSCREEN', 'DM_SW2', 'DM_FRAME_WG'})   # the Mac window's Display mode (front_mac.m reads 1 or 0); Switch 2 controllers (pad_switch2_apple.m, wired on the Mac only); Deadline boost (slower on an iPhone: HookLink issue 3)
         s = mac['DM_FULLSCREEN']
@@ -92,6 +92,18 @@ class LauncherSettingsTests(unittest.TestCase):
     def test_unknown_platform_is_rejected(self):
         with self.assertRaisesRegex(SystemExit, 'SETTINGS_PLATFORM must be ios or mac'):
             build(WONDER, 'nvn', 'mca')
+
+    def test_picture_shape_requires_the_rewriter_capability(self):
+        games = ('0400486024DEC000', BOTW, '01006F8002326000')
+        for gid in games:
+            self.assertNotIn('DM_SCREEN_ASPECT', build(gid, 'nvn'))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'GFXAPI': 'nvn', 'SETTINGS_PLATFORM': 'ios'}):
+            (Path(tmp) / 'main.fixups.tsv').write_text('# SCREEN_ASPECT\t1\n', encoding='utf-8')
+            for gid in games:
+                with self.subTest(gid=gid):
+                    rows = settings.build(gid, tmp, Path(tmp) / 'control.nacp')['settings']
+                    shape = next(row for row in rows if row['env'] == 'DM_SCREEN_ASPECT')
+                    self.assertEqual(shape['default'], 'auto')
 
     def test_malformed_platform_defaults_are_rejected(self):
         for default in ('1|', '|0', '1|0|1'):
