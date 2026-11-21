@@ -16515,7 +16515,22 @@ static uint64_t occ_args(const void *a, size_t n, uint32_t field) {
     return args;
 }
 static void dispatch(const p_dispatch *dp);
-static int up_mfx_wanted(NvShader *cs); static int up_mfx_encode(NvShader *cs);   // a game's upscaler through MetalFX (see up_mfx_encode)
+static int up_mfx_wanted(NvShader *cs); static int up_mfx_encode(NvShader *cs);
+static int up_mfx_named(NvShader *cs); static int up_mfx_on(void);
+// An upscaler that is a chain of shaders (profile upscaler_chain "<stage>,...><last>"; Ocarina of Time: agl_ndsr_vr's feature pass at 1/4 size, its network and its blend at the input size,
+// then agl_ndsr_vr_light's scale to the output), from kid-with-sword-remake FF4/L4/L5/V19. With DM_UPSCALER=metalfx the stages are skipped, the first one's colour input is kept, and the
+// last one's dispatch is MetalFX's spatial scaler from that colour into the last one's image (up_mfx_encode). Before, only the last stage was the game's upscaler: MetalFX drew it from
+// the network's output and the network itself (5-10 ms of GPU a frame on a phone) still ran. Once the last stage is refused, the chain's shaders run again from the next frame on
+static int g_up_chain_in;          // texture ID the first stage would have read, 0 when none this frame
+static int g_up_chain_refused;
+// The last stage may be one of several ("><last>|<last>..."): the game picks its network by the scale from the render size to the output
+static int up_chain_role(NvShader *cs) {   // 1 a stage before the last (2: the first), 3 the last, 0 none
+    static const char *c = DM_GAME_UPSCALER_CHAIN; if (!*c || !cs->key[0]) return 0;
+    const char *last = strchr(c, '>'); if (!last) return 0;
+    for (const char *l = last + 1; strlen(l) >= 16; l += 17) { if (!strncmp(l, cs->key, 16)) return 3; if (l[16] != '|') break; }
+    for (const char *k = c; k < last; k += 17) if (!strncmp(k, cs->key, 16)) return k == c ? 2 : 1;
+    return 0;
+}   // a game's upscaler through MetalFX (see up_mfx_encode)
 static int ndve_dispatch_index(NvShader *cs), ndve_engine_dispatch(NvShader *cs, int i);   // nn::ndve's movie network as the host's kernels (DM_NDVE_ENGINE=1, nvn_ndve.inc)
 // ---------- Compute dispatches moved ahead of the render pass they would split (DM_NVN_CS_HOIST) ----------
 // Metal cannot run a compute dispatch inside a render pass, so a dispatch between two draws of one pass ends it, and on a tile-based GPU every attachment is stored and loaded again:
@@ -17414,6 +17429,23 @@ static void dispatch_(const p_dispatch *dp) {
     image_prepare(pr, 0x20);
     // NDVE needs the prepared bindings and sees the whole sequence even when a translated pipeline is unavailable.
     if (ndve >= 0 && ndve_engine_dispatch(cs, ndve)) return;
+    {   int role = up_mfx_on() && !g_up_chain_refused ? up_chain_role(cs) : 0;
+        if (role == 2) { g_up_chain_in = 0; for (int i = 0; i < cs->rf.nb; i++) if (cs->rf.b[i].kind == NVN_RB_TEX) { g_up_chain_in = (int)(tex_slot_h(S.tex[5], S.img[5], cs->rf.b[i].reg) & 0xfffff); break; } }
+        if ((role == 1 || role == 2) && g_up_chain_in) return;   // its work is MetalFX's now
+        if (role == 3) {
+            if (g_up_chain_in && !dp->ind && up_mfx_encode(cs)) { g_up_chain_in = 0; return; }
+            if (g_up_chain_in) { g_up_chain_refused = 1; MLOG("[RED] upscaler chain: MetalFX refused the last stage %s; the game's chain runs from the next frame on", cs->key); }
+            g_up_chain_in = 0;
+        }
+        // Another of the game's upscaler shaders after the skipped stages ends the chain too (the game picks its last network by the scale; dynamic resolution reaches ones the
+        // profile does not list): it reads the first stage's input like the listed ones. Before (kid-with-sword-remake V19/L5) such a chain read the skipped stages' outputs: black
+        if (!role && g_up_chain_in && up_mfx_named(cs)) {
+            static char took[8][20]; static int nt; int k; for (k = 0; k < nt && strcmp(took[k], cs->key); k++) {}
+            if (k == nt && nt < 8) { strlcpy(took[nt++], cs->key, 20); MLOG("upscaler chain: %s ends it, taken as the last stage (not in the profile's list)", cs->key); }
+            if (!dp->ind && up_mfx_encode(cs)) { g_up_chain_in = 0; return; }
+            g_up_chain_refused = 1; g_up_chain_in = 0;
+            MLOG("[RED] upscaler chain: it ended at %s after its first stages were skipped, and MetalFX refused it; the game's chain runs from the next frame on", cs->key);
+        } }
     if (!ps && !(ps = dispatch_pso(cs))) return;
     if (up_mfx_wanted(cs) && !dp->ind && up_mfx_encode(cs)) return;   // the game's upscaler, drawn by MetalFX instead (DM_UPSCALER=metalfx)
     // Threadgroup memory past Metal's 32 KB, in a device buffer (dmsh_rewrite.py tg_spill): a slice for every workgroup of the grid. An indirect dispatch's grid is in GPU memory, written earlier
@@ -19632,6 +19664,7 @@ static int up_mfx_encode(NvShader *cs) {
     for (int i = 0; i < cs->rf.nb; i++) { int k = cs->rf.b[i].kind; if (k == NVN_RB_TEX && ti < 0) ti = i; else if (k == NVN_RB_IMG && oi < 0) oi = i; else if (k == NVN_RB_TEX || k == NVN_RB_IMG) return 0; }
     if (ti < 0 || oi < 0) { static int once; if (!once++) MLOG("[RED] upscaler %s: not one texture and one image; the shader draws", cs->key); return 0; }
     int tin = (int)(bound_tex(5, cs->rf.b[ti].reg) & 0xfffff), tout = cs->rf.b[oi].reg < 32 ? (int)(bound_img(5, cs->rf.b[oi].reg) & 0xfffff) : 0;
+    if (g_up_chain_in) tin = g_up_chain_in;   // a chain: the first stage's colour, the stages between skipped (up_chain_role)
     tex_t dout = {0}; id<MTLTexture> in, out;
     os_unfair_lock_lock(&g_rmu);
     int ok = tin > 0 && tin < g_ntreg && g_treg[tin].ok && tout > 0 && tout < g_ntreg && g_treg[tout].ok;
@@ -19648,7 +19681,9 @@ static int up_mfx_encode(NvShader *cs) {
     if (!in || !out || in == out || in.textureType != MTLTextureType2D || out.textureType != MTLTextureType2D || in.sampleCount != 1 || out.sampleCount != 1 ||
         fmt_int_or_ds(in.pixelFormat) || fmt_int_or_ds(out.pixelFormat) || mtl_fmt_block(out.pixelFormat) || !up_mfx_rect(v, in.width, in.height, &ir) || !up_mfx_rect(v + 4, out.width, out.height, &orr) ||
         orr.width < ir.width || orr.height < ir.height || (orr.width == ir.width && orr.height == ir.height)) { g_up_mfx_kept++; return 0; }
-    int srgb = cs->up_color == UP_COLOR_SRGB, root = cs->up_color == UP_COLOR_ROOT;
+    // A chain's colour is the scene's linear HDR (R11G11B10F), whatever the last stage's own input is: neither decoded nor squared (kid-with-sword-remake L4: squared, it came out dark)
+    int chain = g_up_chain_in != 0;
+    int srgb = cs->up_color == UP_COLOR_SRGB && !chain, root = cs->up_color == UP_COLOR_ROOT && !chain;
     // Each side is the game's own texture when MetalFX can take it as it is: the rectangle is the whole texture (MetalFX reads and writes from the origin) and the format is not sRGB (as the
     // copies, which keep its decode). The input in any format MetalFX takes, unless it is square-rooted: only the copy squares it (COPY_T2T_SQUARE). The output, private, only in the
     // scaler's own: MetalFX's own writes of R11G11B10F come out about two steps of its mantissa low (2.0 as 1.94, 0.5 as 0.484), where its RGBA16F output drawn back gives 1.98 and 0.496

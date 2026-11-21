@@ -61,7 +61,7 @@ def macros(shader_map):
         (Path(d, ID) / 'game.tsv').write_text(TSV)
         if shader_map is not None: (Path(d, ID) / 'shader_map.tsv').write_text(shader_map)
         subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, check=True, capture_output=True)
-        return [l for l in (Path(d, ID) / 'game.h').read_text().splitlines() if 'UPSCALER' in l]
+        return [l for l in (Path(d, ID) / 'game.h').read_text().splitlines() if 'UPSCALER' in l and 'UPSCALER_CHAIN' not in l]   # the chain is the profile's own row, not the shader map's
 
 
 class UpscalerKeys(unittest.TestCase):
