@@ -10087,7 +10087,10 @@ static _Atomic int g_compact_periods, g_compact_closed, g_compact_bad, g_compact
 // disable the safer original-function capture. A failed flush of this method disables compaction on this OS build until it changes; ordinary archive reads remain available.
 static NSString *arch_compact_marker(void) { return [g_arch_dir stringByAppendingPathComponent:@"compacting"]; }
 static NSString *arch_os_build(void) { char b[64] = ""; size_t n = sizeof b; sysctlbyname("kern.osversion", b, &n, NULL, 0); return [NSString stringWithFormat:@"os\t%s\n", b]; }
-static NSString *arch_compact_stamp(void) { return [arch_os_build() stringByAppendingString:@"capture\toriginal-functions-v1\n"]; }
+// kid-with-sword-remake L6: v2. An iPhone left v1's marker behind when the player left the app during a compaction's write (iOS suspends it, then ends it), which is no crash
+// in Metal, and every start after that kept the files as they were: 186 files, 10.8 GB (cheemu's log 40). The marker no longer stays for a suspension (mtl_arch_save), and v2 lets
+// a device holding a v1 marker try once more
+static NSString *arch_compact_stamp(void) { return [arch_os_build() stringByAppendingString:@"capture\toriginal-functions-v2\n"]; }
 static int arch_compact_allowed(void) {
     NSString *m = [NSString stringWithContentsOfFile:arch_compact_marker() encoding:NSUTF8StringEncoding error:nil];
     if (!m) return 1;
@@ -11215,7 +11218,9 @@ void mtl_arch_save(int wait_ms, int ending) {
     long late = wait_ms > 0 && arch_harvest_wait(until);
     int n = atomic_load(&g_arch_new);
     arch_hand_over(nil, ARCH_FLUSH_NOW);
-    if (!wait_ms && !ending) return;
+    // Going to the background: a write under way is suspended with the app, and the app may then be ended. That is no crash in Metal, so this run's marker goes now (a later
+    // write sets it again); without this, every start after a player left during a compaction kept its files for good (kid-with-sword-remake L6, cheemu's logs 37-40)
+    if (!wait_ms && !ending) { os_unfair_lock_lock(&g_mark_lock); if (g_mark_mine) { unlink(arch_compact_marker().fileSystemRepresentation); g_mark_mine = 0; } os_unfair_lock_unlock(&g_mark_lock); return; }
     if (n && wait_ms > 0) MLOG("pipeline archive at exit: writing %d pipelines (up to %d ms)", n, wait_ms);
     late = (wait_ms > 0 && dispatch_group_wait(g_arch_pending, until)) || late;
     if (ending) arch_mark(-1);
@@ -11223,6 +11228,12 @@ void mtl_arch_save(int wait_ms, int ending) {
                         late ? "not all written in time: those left are built again at the next start" : !wait_ms ? "not waited for" : "written", atomic_load(&g_arch_new), (bp_now() - t0) / 1e6);
 }
 static void arch_at_exit(void) { mtl_warm_stop(); mtl_arch_save(MTL_QUIT_ARCH_MS, 1); }
+// The iOS front end's background task (front_ios.m arch_background): waits up to ms for the archive's writes handed over (and a compaction they finish), so iOS lets them end before
+// it suspends the app. 1 when all were written
+int mtl_arch_wait_written(int ms) {
+    if (!g_arch_cap || !g_arch_pending) return 1;
+    return dispatch_group_wait(g_arch_pending, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC)) == 0;
+}
 // What the harvest queue holds captured, then a flush, then every period handed over is written (not on g_arch_q, which writes them, nor on the harvest queue)
 static void arch_flush_wait(void) { arch_harvest_wait(DISPATCH_TIME_FOREVER); arch_flush(); if (g_arch_pending) dispatch_group_wait(g_arch_pending, DISPATCH_TIME_FOREVER); }
 static void arch_note_new(void) {   // a base was compiled: try a flush after one interval (one timer for a burst of them)
