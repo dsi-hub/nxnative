@@ -3617,9 +3617,9 @@ static size_t up_src_budget(void) {
     static size_t bytes = SIZE_MAX;
     if (bytes == SIZE_MAX) {
         const char *e = getenv("DM_NVN_UPLOAD_SRC_MB");
-        char *end;
-        long long mb = e ? strtoll(e, &end, 10) : 0;
-        bytes = mb > 0 && (unsigned long long)mb <= (SIZE_MAX >> 20) && !*end ? (size_t)mb << 20 : 0;
+        char *end = NULL;
+        long long mb = e ? strtoll(e, &end, 10) : TARGET_OS_IPHONE ? 48 : 0;   // HookLink X3: 48 MB on iOS (kid-with-sword-remake L7.2: area loads lifted the footprint 3.8 -> 5.0 GB for seconds), none on the Mac
+        bytes = mb > 0 && (unsigned long long)mb <= (SIZE_MAX >> 20) && (!e || !*end) ? (size_t)mb << 20 : 0;
     }
     return bytes;
 }
@@ -3713,7 +3713,16 @@ static NSMutableArray *g_up_keep;
 // batches through staging retirement; up_begin publishes queued commits before waiting for a slot. A single
 // texture larger than the budget gets its own block (uploads are not tiled here).
 static size_t g_up_staging_bytes;
-#define UP_BATCH_BYTES (128u * 1024u * 1024u)
+// A batch's staging budget (kid-with-sword-remake L7.2; the guest memory its uploads read through source buffers of their own has main's budget, up_src_budget, 48 MB on iOS). On an iPhone 18 Pro, Ocarina of Time's area loads (300-650 uploads, 57-245 MB a frame) raised the app's footprint by about 1.2 GB for a few seconds, from
+// 3.8 to 5.0 GB, the graphics ledger alone from 2.4 to 3.7 GB (memstat). 48 MB on iOS, 128 MB on the Mac as before; DM_NVN_UP_BATCH_MB=<MB> sets it (16 to 512)
+static size_t up_batch_bytes(void) {
+    static size_t v; if (v) return v;
+    const char *e = getenv("DM_NVN_UP_BATCH_MB"); long mb = e && *e ? atol(e) : (TARGET_OS_IPHONE ? 48 : 128);
+    v = (size_t)MAX(16, MIN(mb, 512)) << 20;
+    MLOG("upload batches: %zu MB of staging and source memory each, then the batch is committed (DM_NVN_UP_BATCH_MB)", v >> 20);
+    return v;
+}
+#define UP_BATCH_BYTES up_batch_bytes()
 
 
 // The upload command buffer was discarded by the system (dropped along during GPU error recovery; the first frame on entering Travincal drops one every run): the objects of this batch of textures are built and the timestamps updated, but the content was never written in,
@@ -3845,8 +3854,8 @@ static id<MTLBuffer> up_alloc(size_t n, size_t *off) {
     size_t extra = MAX(need, UP_BLOCK_SIZE);
     // This call starts one texture's upload: all prior deswizzles and copies are
     // complete records, so the batch can be split without ending the render pass.
-    if (g_up_staging_bytes && (!g_up_block || need > g_up_block_size - g_up_block_off)
-        && extra > UP_BATCH_BYTES - MIN(g_up_staging_bytes, UP_BATCH_BYTES)) {
+    if (g_up_staging_bytes && (((!g_up_block || need > g_up_block_size - g_up_block_off) && extra > UP_BATCH_BYTES - MIN(g_up_staging_bytes, UP_BATCH_BYTES))
+        || g_up_staging_bytes >= UP_BATCH_BYTES)) {   // or the source memory read so far (up_big_src) has reached the budget by itself
         up_flush();
         up_begin();
     }
