@@ -13281,8 +13281,13 @@ static uint64_t pool_walk(int samp, int dtt, int dpf, int base, __unsafe_unretai
 // the next submission starts a new epoch and every texture ID takes the slow path (ser_sync): on an iPhone 18 Pro after an area change, when about 100 targets a second went,
 // that was a 120-250 ms frame once a second (logs 42, 46, 47; none with DM_NVN_RT_DEAD=0, log 48). 32 stays under the notes with room for the ghost trim's (GHOST_TRIM), and
 // five passes a second still free up to 160
-enum { TU_IDLE = 30, TU_MAX_DEF = 32, TU_EVERY_DEF = 2 };   // deciseconds; textures a pass; deciseconds between passes
-// DM_NVN_RT_DEAD_MAX / DM_NVN_RT_DEAD_EVERY override the two (for A/B runs: 256 and 10 are the pacing before L6.3)
+// HookLink X3: back to 256 a pass, a pass a second (upstream's pacing, as in HookLink X1). Since L6.3's pacing (HookLink VX1rc_4 / X2), the GPU page faults that end in a lost
+// GPU ("BIF0 page fault", reads at the same GPU address in two runs) came in bursts exactly where a bulk of these releases did: 13 -> 481 targets released at an area change on an
+// iPhone 18 Pro Max (2026-11-18), 2,449 -> 3,268 in another run, 29 -> 248 in a player's X2.0.1 log with GPU occlusion off (the pink picture, then the app ended). The old pacing
+// overflows the notes, and the epoch that follows sends every texture ID and table through the slow path; that costs a hitch after area changes, but X1 had no such faults.
+// DM_NVN_RT_DEAD_MAX=32 DM_NVN_RT_DEAD_EVERY=2 is L6.3's pacing, for A/B runs
+enum { TU_IDLE = 30, TU_MAX_DEF = 256, TU_EVERY_DEF = 10 };   // deciseconds; textures a pass; deciseconds between passes
+// DM_NVN_RT_DEAD_MAX / DM_NVN_RT_DEAD_EVERY override the two
 static uint32_t tu_env(const char *name, uint32_t def) { const char *e = getenv(name); int v = e && *e ? atoi(e) : 0; return v > 0 ? (uint32_t)v : def; }
 #define TU_MAX (tu_env("DM_NVN_RT_DEAD_MAX", TU_MAX_DEF))
 #define TU_EVERY (tu_env("DM_NVN_RT_DEAD_EVERY", TU_EVERY_DEF))
