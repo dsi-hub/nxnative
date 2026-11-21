@@ -2089,6 +2089,31 @@ static uint64_t g_fs_start, g_fs_wait;   // frame step (fstep_tick): when the fi
 static uint64_t g_fs_drain, g_fs_drain_late;
 static _Atomic uint64_t g_screen_at;   // when the screen wait released the acquire of the frame being made (0 = it did not wait since the last present): the pacer takes the screen's phase
 uint64_t dm_nvn_frame_count(void) { return g_frame; }
+// A stall watchdog (kid-with-sword-remake L4 / L6.1, HookLink X3): once the game has presented 300 frames, a frame count that stays the same for 5 s while graphics are not suspended
+// (the app on the screen) logs every guest thread's wait as it stands (hle_thread.c svc_thread_dump_live, no thread left suspended; with L7.5 the host frames of a thread in no guest
+// wait and the host's own threads), once per stall; the next stall after frames came back logs again, up to 4 times. A picture that stays stuck with nothing said (HookLink's Master
+// Sword white screen) left nothing to go on; DM_STALL_DUMP=0 turns this off
+__attribute__((weak)) void svc_thread_dump_live(void) {}   // the host's (hle_thread.c) replaces this; the graphics tests link no host threads
+static void *stall_watch(void *p) {
+    (void)p;
+    uint64_t last = 0; int still = 0, dumped = 0, n = 0;
+    for (;;) {
+        sleep(1);
+        uint64_t f = atomic_load_explicit(&g_frame, memory_order_relaxed);
+        pthread_mutex_lock(&g_susp_mu); int susp = g_susp; pthread_mutex_unlock(&g_susp_mu);
+        if (f != last || susp || f < 300) { last = f; still = 0; dumped = 0; continue; }
+        if (++still >= 5 && !dumped && n < 4) {
+            dumped = 1; n++;
+            LOG("[nvn] [RED] stall: no frame for %d s at frame %llu with graphics running: the game's threads as they stand (DM_STALL_DUMP=0 turns this off)", still, (unsigned long long)f);
+            svc_thread_dump_live();
+        }
+    }
+    return NULL;
+}
+__attribute__((constructor)) static void stall_watch_start(void) {
+    const char *e = getenv("DM_STALL_DUMP"); if (e && !strcmp(e, "0")) return;
+    pthread_t th; if (!pthread_create(&th, NULL, stall_watch, NULL)) pthread_detach(th);
+}
 extern uint64_t g_t0_ns;   // Host process start point (main.c; same base as the UIMSG timestamps)
 // Frame workgroup (DM_FRAME_WG=1, the launcher's Deadline boost; off by default): the threads that make a frame (the acquiring thread, the encode thread, the threads that record command buffers) join one
 // os_workgroup interval, and the acquiring thread marks each frame as an interval with the present period as its deadline. That is how the system's performance controller
