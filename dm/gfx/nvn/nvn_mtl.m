@@ -2956,8 +2956,10 @@ static void cb_seal(void) {
     up_flush();
     gmem_commit_patch();
 }
+static void occ_seal(void);   // GPU occlusion: no job is added to a buffer whose kernel is committed (see occ_seal)
 static void cb_commit(DmCommitFB *o, int end) {   // end: the submission ends with this command buffer (rec_commit)
     cb_seal();
+    occ_seal();
     res_commit();
     cb_end(g_cb, nil);
     rec_commit(g_cb, o, end); g_cbgen++;
@@ -16468,6 +16470,12 @@ static int occ_ensure(void) {
     g_occ_kernels_n++;
     return 1;
 }
+// At every commit of a command buffer (cb_commit: a segment's cut, a GPU read's wait, the submission's end): the job buffer is done with. HookLink X3: the buffer and its kernel were
+// once a submission, but a submission is committed in segments (DM_NVN_CUT, every 64 draws), so the kernel could already run on the GPU while the CPU went on adding jobs and patches to
+// the same buffer: with nothing ordering those writes for the GPU it could read a patch count ahead of its patch, whose destination was the arena block's old bytes, and write 0 there.
+// That fits X2's GPU page faults after area loads ("BIF0" reads and writes at unmapped addresses) with GPU occlusion on. Now the next job takes a new buffer and its own kernel in the
+// next segment, and a block whose job was in the committed buffer draws as before (occ_args finds no buffer)
+static void occ_seal(void) { g_occ_buf = nil; g_occ_cpu = NULL; g_occ_gpu = 0; g_occ_sub = ~0ull; g_occ_job = -1; }   // g_occ_job: an open block's job is in the sealed buffer, so the rest of it draws
 // One operand's value as slots summed: walk from rep back to stop (exclusive; NULL: to its epoch's start). 0 when a slot is not usable from here
 static int occ_walk(rc_report *rep, rc_report *stop, uint64_t *slots, int *n, int cap) {
     for (int steps = 0; rep && rep != stop; steps++) {
