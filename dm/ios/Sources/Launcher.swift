@@ -482,6 +482,9 @@ private struct LauncherView: View {
         if let gb = UserDefaults.standard.object(forKey: "dm.stopped.storage") as? Double {
             n.append(String(format: "The game closed last time because the iPhone had only %.1f GB really free. It keeps up to about 10 GB of its memory on the phone. Settings can show more free space than that, as it counts caches iOS clears only later: restarting the iPhone clears them, or delete or offload something big, then play.", gb))
         } else if lowDisk { n.append("Less than 25 GB free: the game keeps up to about 10 GB of memory on the disk, and it stops when space runs out. Free some space first.") }
+        // HookLink X3: an install signed without the increased-memory-limit entitlement gets about half the phone's memory (an iPhone 17 Pro had 5.97 GB of room where a 12 GB
+        // phone with it has 7.97; HookLink review 2026-11-17), and the game is ended in busy places. The launcher's own footprint is small, so its room is the app's limit
+        if let note = memoryLimitNote { n.append(note) }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { n.append("Low Power Mode is on: iOS slows the phone, and the game will drop frames. Turn it off in Settings \u{2192} Battery.") }
         switch ProcessInfo.processInfo.thermalState.rawValue {
         case 2...: n.append("The phone is hot: the game will run slower until it cools. A short break helps.")
@@ -489,6 +492,11 @@ private struct LauncherView: View {
         default: break
         }
         return n
+    }
+    private var memoryLimitNote: String? {
+        let phys = Double(ProcessInfo.processInfo.physicalMemory), room = Double(os_proc_available_memory())
+        guard phys > 0, room > 0, room < phys * 0.6 else { return nil }
+        return String(format: "This install gets only %.1f GB of the iPhone's %.0f GB of memory: it was signed without the increased memory limit, so the game may close in busy places. Install it again with a signing method that keeps that entitlement.", room / 1_073_741_824, phys / 1_073_741_824)
     }
     private var playChips: [String] {
         var c: [String] = []
