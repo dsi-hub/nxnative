@@ -29,6 +29,7 @@ class OcarinaDrsStub(unittest.TestCase):
         # First 4 words are the off-check returning 0 (ldr w17,[x16,#0x40]; cbnz w17,+0x10; mov w0,wzr; ret).
         self.assertEqual(patch.drs_controller[:4], (0xb9404211, 0x35000071, 0x2a1f03e0, 0xd65f03c0))
 
+    @unittest.skipUnless(hasattr(patch, 'render_scale_status_body'), "HookLink keeps its own render_scale patch (patches.py render_scale, on phones since X1): upstream's render scale stubs this case assembles are not in this tree")
     def test_guard_omitted_without_render_scale_match(self):
         pos, words = [0x6000000], []
         def emit(w):
@@ -45,6 +46,7 @@ class OcarinaDrsStub(unittest.TestCase):
         self.assertEqual(tuple(words[1:]), patch.drs_controller)
 
     @unittest.skipUnless(platform.system() == 'Darwin' and platform.machine() == 'arm64' and shutil.which('clang'), 'needs macOS arm64 and clang')
+    @unittest.skipUnless(hasattr(patch, 'render_scale_status_body'), "HookLink keeps its own render_scale patch (patches.py render_scale, on phones since X1): upstream's render scale stubs this case assembles are not in this tree")
     def test_drs_controller_threshold_scaling_and_steps(self):
         drs_words = '\n'.join(f'    .long 0x{w:08x}' for w in patch.drs_controller)
         guarded_words = '\n'.join(f'    .long 0x{w:08x}' for w in (*patch.drs_render_scale_guard, *patch.drs_controller))
