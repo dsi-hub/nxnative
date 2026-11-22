@@ -294,6 +294,8 @@ private struct LauncherView: View {
     @State private var share: ShareItems?
     @State private var picking = false
     @State private var editing = false   // the Inventory manager (InventoryManager.swift)
+    @State private var modsOpen = false   // the Mods panel (Mods.swift, from kid-with-sword-remake)
+    @ObservedObject private var mods = ModStore.shared
     @State private var autoBackupOn = UserDefaults.standard.object(forKey: "hooklink.autobackup") as? Bool ?? true
     @State private var note = ""
     @State private var checking = false
@@ -348,6 +350,7 @@ private struct LauncherView: View {
             .padding(20).background(HL.ground.ignoresSafeArea()).preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $editing) { InventoryManagerView { editing = false } }
+        .sheet(isPresented: $modsOpen) { ModsDrawer(store: mods, close: { modsOpen = false }).preferredColorScheme(.dark) }
         .confirmationDialog(SaveSyncReport.chooseTitle, isPresented: isAsking(.choose), titleVisibility: .visible, presenting: report) { r in
             Button(r.localLabel(here: "iPhone")) { go(r.localChoice) }
             Button(r.cloudLabel) { go(r.cloudChoice) }
@@ -502,6 +505,7 @@ private struct LauncherView: View {
         var c: [String] = []
         if let s = m.settings.first(where: { $0.env == "DM_NDVE_LITE" }) { c.append("Light movies " + ((m.values[s.env] ?? s.def) == s.onValue ? "on" : "off")) }
         if let s = m.settings.first(where: { $0.env == "DM_PAD_THEME" }) { c.append("Touch: " + value(s)) }
+        if mods.enabledCount > 0 { c.append("\(mods.enabledCount) mod\(mods.enabledCount == 1 ? "" : "s") on") }
         c.append(storage + " on the phone")
         return c
     }
@@ -585,6 +589,7 @@ private struct LauncherView: View {
                                                          ("cloud", "Cloud saves", "Keep the save in step with the Mac app through iCloud Drive.", "")]
         let more: [(String, String, String, String)] = [("log", "Export game log", "The last session's log, to share when reporting a problem.", ""),
                                                         ("cheats", "Cheats", "Turn on cheats from the files in the cheats folder.", cheats.isEmpty ? "No file" : "\(cheatsOn.intersection(cheats).count) on"),
+                                                        ("mods", "Mods", "Import mod .zip files or folders, turn them on and off, set their order.", mods.mods.isEmpty ? "" : "\(mods.enabledCount) on"),
                                                         ("reset", "Reset to tested defaults", "Every setting back to how HookLink \(version) was tested.", m.changed ? "" : "Nothing changed"),
                                                         ("credits", "Credits", "Everyone whose work is in this build.", "")]
         func card(_ c: (String, String, String, String)) -> some View {
@@ -617,6 +622,7 @@ private struct LauncherView: View {
         case "editor": editing = true
         case "import": picking = true
         case "log": exportLog()
+        case "mods": modsOpen = true
         default: detail = ExtraSheet(id: id, title: title)
         }
     }
@@ -819,12 +825,13 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return false }
     let model = LauncherModel(deviceAdjusted(file.settings))
     gameMenuModel = model   // the in-game menu shows and saves the same choices (GameMenu.swift)
-    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); model.applySaved(); return false }
+    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); model.applySaved(); ModStore.applyEnv(); return false }
     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
     var host: UIViewController?
     let view = LauncherView(m: model) {
         guard let h = host else { return }
         host = nil
+        ModStore.applyEnv()   // DM_MODS: the mods that are on (Mods.swift)
         model.apply()
         h.dismiss(animated: false) { done() }
     }

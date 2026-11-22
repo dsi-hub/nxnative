@@ -241,6 +241,11 @@ static NSString *program_env(void) {
     // A folder of edited game files beside the image (Documents/res_overlay): the app's container path changes at each install, so an absolute DM_ROMFS_OVERLAY in env.txt goes stale
     { NSString *ov = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"res_overlay"]; BOOL isdir = NO;
       if ([NSFileManager.defaultManager fileExistsAtPath:ov isDirectory:&isdir] && isdir) { setenv("DM_ROMFS_OVERLAY", ov.fileSystemRepresentation, 1); fprintf(stderr, "boot: game file overlay %s\n", ov.fileSystemRepresentation); } }
+    // Mods (Documents/mods, Mods.swift; from kid-with-sword-remake): the launcher sets DM_MODS at Play; the host merges their size table entries into a copy of the table the build
+    // stored uncompressed in the app (build_ipa.sh, scripts/oot_mods_rstb.py), written into Documents/mods/.merged (hle_fs.c rom_overlay_env, mods.h)
+    {   NSString *rstb = [res stringByAppendingPathComponent:prog ? [prog stringByAppendingPathComponent:@"mods_rstb.bin"] : @"mods_rstb.bin"];
+        if ([fm fileExistsAtPath:rstb]) setenv("DM_MODS_RSTB", rstb.fileSystemRepresentation, 0);
+        setenv("DM_MODS_WORK", [doc stringByAppendingPathComponent:@"mods/.merged"].fileSystemRepresentation, 0); }
     // The RomFS of the application's other programs (scripts/pack_nup.py, a Switch 2 Edition's Switch 1 program), which the game mounts by program index (hle_fs.c): in the app beside its
     // RomFS, also when that RomFS is Documents/romfs.img
     NSString *sib = [(prog ? [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:prog] : NSBundle.mainBundle.resourcePath) stringByAppendingPathComponent:@"romfs_programs"];
