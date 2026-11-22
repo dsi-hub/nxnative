@@ -3425,6 +3425,14 @@ static int tex_scaled(id<MTLTexture> t) {
     id<MTLTexture> b = t.parentTexture ? t.parentTexture : t;
     os_unfair_lock_lock(&g_scaled_lock); int r = [g_scaled_tex containsObject:b]; os_unfair_lock_unlock(&g_scaled_lock); return r;
 }
+// Whether t's texture, if it has one already, is a shadow target made smaller. It makes none: a copy's guard asked through tex_mtl and made the destination's texture before the
+// copy looked at it, so a copy into a texture aliasing a compressed one (bc_alias_copy, which goes into the compressed texture and makes the alias no texture) got a texture of
+// its own (t_bc_alias, since VX1rc_5). A shadow target made smaller always has its texture: it was made as a render target
+static int tex_scaled_have(const tex_t *t) {
+    if (!t || !g_scaled_tex) return 0;
+    id o = tex_get(t->serial);
+    return [o conformsToProtocol:@protocol(MTLTexture)] && tex_scaled((id<MTLTexture>)o);
+}
 static void tex_scaled_add(id<MTLTexture> t) {
     os_unfair_lock_lock(&g_scaled_lock); if (!g_scaled_tex) g_scaled_tex = [NSHashTable weakObjectsHashTable]; [g_scaled_tex addObject:t]; os_unfair_lock_unlock(&g_scaled_lock);
 }
@@ -18227,7 +18235,7 @@ static id<MTLTexture> copy_t2t_enc(const p_copy_t2t *c) {
 // The destination's written region reaches its storage too when the CPU can read it (gsb_store), after the copy in command order: a 3D destination's planes from the region's z, any
 // other's layers from the view's first
 static void copy_t2t(const p_copy_t2t *c) {
-    if ((c->src && tex_scaled(tex_mtl(c->src))) || (c->dst && tex_scaled(tex_mtl(c->dst)))) { static int n; if (!n++) MLOG("[RED] shadow map: a texture copy into or out of a target made smaller is skipped (DM_SHADOW_SCALE=1 keeps its size)"); return; }
+    if (tex_scaled_have(c->src) || tex_scaled_have(c->dst)) { static int n; if (!n++) MLOG("[RED] shadow map: a texture copy into or out of a target made smaller is skipped (DM_SHADOW_SCALE=1 keeps its size)"); return; }
     id<MTLTexture> d = copy_t2t_enc(c);
     if (d && tex_mip_skipped(c->dst, d)) {   // its storage's levels are not the host texture's: left as the CPU wrote them (DM_NVN_TEX_MIP_SKIP)
         if (!(g_mip_skip_gpu_dst++ % 1000)) MLOG("DM_NVN_TEX_MIP_SKIP: a texture copy into ser=%llu, made without its finest levels: its storage is not written from it (%llu so far)", (unsigned long long)c->dst->serial, (unsigned long long)g_mip_skip_gpu_dst);
