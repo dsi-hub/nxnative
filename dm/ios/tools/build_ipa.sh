@@ -135,6 +135,11 @@ else t "no $GD/pso_manifest.tsv: no bundled prewarm seed list"; fi
 L=$(GFXAPI="$GFXAPI" python3 "$DM/games/settings.py" "$GAME" "$PATCHED" "$VNACP" $TD/launcher.json) || die "launcher settings (dm/games/settings.py)"; t "launcher: $L"
 # The game's control data, which the host answers control-property queries from (hle_fs.c control_read: fs::GetCacheStorageMax); main.m names it in DM_CONTROL_NACP
 if [ -f "$VNACP" ]; then cp "$VNACP" $TD/control.nacp || die "copy $VNACP"; else t "[RED] no control data at $VNACP: fs::GetCacheStorageMax fails in the app"; fi
+# The launcher's default background picture (LauncherBackground.swift HLBackgrounds.packedDefault): DM_LAUNCHER_BG, a JPEG the builder passes (HookLink.app's Resources/presets)
+if [ -n "${DM_LAUNCHER_BG:-}" ]; then
+  if [ -f "$DM_LAUNCHER_BG" ]; then cp "$DM_LAUNCHER_BG" $TD/launcher_background.jpg || die "copy $DM_LAUNCHER_BG"; t "launcher background: $DM_LAUNCHER_BG"
+  else t "[RED] DM_LAUNCHER_BG=$DM_LAUNCHER_BG is not a file: the launcher draws its sky"; fi
+fi
 }
 if [ -n "${PROGRAMS_TSV:-}" ]; then
   : > Gen/dm/programs.txt
