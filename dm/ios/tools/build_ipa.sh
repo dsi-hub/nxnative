@@ -222,10 +222,9 @@ fi
 [ "${DM_COPY_ROMFS:-YES}" != NO ] || [ "$PREPARE_XCODE" != YES ] || echo "DM_COPY_ROMFS = NO" >> Gen/dm.xcconfig
 xcodegen generate -q > /dev/null || die "xcodegen"
 plutil -replace DMTitleID -string "$GAME" -- Gen/Info.plist || die "DMTitleID"
+# HookLink: the automatic upload of the player's pipeline list (PrewarmUpload.swift, on by default once the app has an endpoint) is off unless the builder passes one:
+# nxnative main's own endpoint (services/prewarm-inbox/endpoint.txt) is not taken, so HookLink's players send nothing anywhere unless HookLink decides they should
 PREWARM_URL=${DM_PREWARM_UPLOAD_URL-}
-if [ -z "${DM_PREWARM_UPLOAD_URL+x}" ] && [ -f "$DM/services/prewarm-inbox/endpoint.txt" ]; then
-  PREWARM_URL=$(<"$DM/services/prewarm-inbox/endpoint.txt")
-fi
 if [ "$GFXAPI" = nvn ] && [ -n "$PREWARM_URL" ]; then
   plutil -replace DMPrewarmUploadURL -string "$PREWARM_URL" -- Gen/Info.plist || die "DMPrewarmUploadURL"
 fi

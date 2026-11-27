@@ -532,19 +532,38 @@ public func dmMacMicrophoneConsent() -> Int32 {
 }
 
 // 1: Play (the window's settings are in the environment), 0: the player quit, 2: no window (no launcher.json, or "Show this window at launch" off): launcher.c applies the saved choices
+// The launcher's keys already in the environment when the app starts (an env file's, the launch environment's), for the settings that show them fixed (nxnative main's
+// launcher.c calls it before the window; HookLink's Mac launcher keeps its own window)
+@_cdecl("dm_mac_record_launch_keys")
+public func dmMacRecordLaunchKeys() {
+    let settings = launcherSettings() ?? []
+    let keys = settings.map(\.env).filter { getenv($0) != nil }
+    setenv("DM_ENV_LAUNCH_KEYS", keys.joined(separator: " "), 1)
+}
+
+// The settings in the app's Resources/dm/launcher.json (dm/games/settings.py, SETTINGS_PLATFORM=mac); nil when it is missing or unreadable
+private func launcherSettings() -> [Setting]? {
+    guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return nil }
+    guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data) else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return nil }
+    return file.settings
+}
+// 1: start the game (the resolved settings are in the environment), 0: the player quit (nxnative main's launcher.c interface since X3.1). show_window 0 (DM_LAUNCHER=0,
+// --no-launcher) and "Show this window at launch" off apply the saved choices and launcher.json's defaults without a window
 @_cdecl("dm_mac_launcher")
-public func dmMacLauncher() -> Int32 {
-    guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return 2 }
-    guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return 2 }
+public func dmMacLauncher(_ showWindow: Int32) -> Int32 {
+    guard let settings = launcherSettings(), !settings.isEmpty else { return 1 }
+    if showWindow == 0 { LauncherModel(settings).apply(persist: false); return 1 }
     if (UserDefaults.standard.object(forKey: "window.show") as? Bool) == false && !NSEvent.modifierFlags.contains(.option) {
         fputs("launcher: settings window off (hold Option at launch to show it)\n", stderr)
-        return SaveCheck.withoutWindow() ? 2 : 0
+        guard SaveCheck.withoutWindow() else { return 0 }
+        LauncherModel(settings).apply(persist: false)
+        return 1
     }
-    let model = LauncherModel(file.settings)
+    let model = LauncherModel(settings)
     let app = NSApplication.shared, launcher = Launcher(model)
     app.setActivationPolicy(.regular)
     app.delegate = launcher
-    fputs("launcher: \(file.settings.count) settings shown\n", stderr)
+    fputs("launcher: \(settings.count) settings shown\n", stderr)
     app.run()
     CATransaction.flush()   // finish's order-out
     app.setActivationPolicy(.prohibited)   // the host is the game's app from here on

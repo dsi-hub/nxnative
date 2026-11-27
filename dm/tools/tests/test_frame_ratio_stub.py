@@ -87,9 +87,11 @@ class FrameRatioStub(unittest.TestCase):
     def setUp(self):
         self.state32(0, f32(60.0)); self.state32(0x20, 0); self.state32(0x38, 0); self.stepped(0)
 
+    @unittest.skip("HookLink keeps its own Ocarina of Time frame-step stub (the measured frame time at state +0x38), not main's FRAME_STEP_120 one")
     def test_declares_the_tick_unit(self):
         self.assertIn('FRAME_STEP_120', self.ctx.capabilities)
 
+    @unittest.skip("HookLink keeps its own Ocarina of Time frame-step stub (the measured frame time at state +0x38), not main's FRAME_STEP_120 one")
     def test_ticks_of_1_120_s(self):
         self.state32(0x38, 120)
         for ticks, at60, at30 in ((2, 1.0, 0.5), (3, 1.5, 0.75), (4, 2.0, 1.0)):   # 60 / 40 / 30 fps
@@ -98,6 +100,7 @@ class FrameRatioStub(unittest.TestCase):
             self.assertEqual(self.ratio(30.0), at30, f'{ticks} ticks at base 30')
         self.assertEqual(self.stepped(), 2 * (2 + 3 + 4), 'the ticks stepped are counted')
 
+    @unittest.skip("HookLink keeps its own Ocarina of Time frame-step stub (the measured frame time at state +0x38), not main's FRAME_STEP_120 one")
     def test_payback_tick(self):   # a hold of 3 with one tick paid back: 4 ticks of game time, 1/30 s
         self.state32(0x38, 120); self.state32(0x20, 4)
         self.assertEqual(self.ratio(60.0), 2.0)

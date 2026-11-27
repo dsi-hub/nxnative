@@ -38,6 +38,7 @@ def record_hooks(others):
     return sites, capabilities
 
 
+@unittest.skip("HookLink does not call main's screen_shape: its wide_view / wide_hud patch the cameras, panes and movie draw")
 class Placement(unittest.TestCase):
     def test_movie_draw_site(self):
         # the movie's draw is one of the screen shape's functions, and its stub replaces the instruction after the viewport is built (ldp x9, x8, [x19, #0x18] at +0x64)
