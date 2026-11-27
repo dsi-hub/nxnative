@@ -350,6 +350,10 @@ static inline int nvn_fstep_gpu_slowed(nvn_fgpu *g, double gpu, const nvn_fstep 
 // The frame step state page's target (+0 float fps, 0 = every stub runs the game's own instructions) and step unit (+0x38 u32: 120 = ticks of 1/120 s for FRAME_STEP_120 stubs,
 // 0 = vsyncs of 1/60 s; written by loader.c dm_fps_state_apply and fixed for the run)
 #define FSTEP_UNIT_OFF 0x38
+// HookLink: the measured frame time a stub never steps below (float seconds; 0 = at the target) and the u32 a stub that reads it sets to 1 (Ocarina of Time's patches.py
+// frame_step_at, PR #1543's floor). +0x38 / +0x3c before HookLink X4, where main's tick unit is now
+#define FSTEP_FT_OFF 0x1c0
+#define FSTEP_FT_MARK_OFF 0x1c4
 static inline float nvn_fstep_target(const uint8_t *page) { uint32_t b = __atomic_load_n((const uint32_t *)page, __ATOMIC_RELAXED); float t; memcpy(&t, &b, sizeof t); return t; }
 static inline void nvn_fstep_target_put(uint8_t *page, float t) { uint32_t b; memcpy(&b, &t, sizeof b); __atomic_store_n((uint32_t *)page, b, __ATOMIC_RELAXED); }
 static inline int nvn_fstep_t120(const uint8_t *page) { return page && __atomic_load_n((const uint32_t *)(page + FSTEP_UNIT_OFF), __ATOMIC_RELAXED) == 120; }

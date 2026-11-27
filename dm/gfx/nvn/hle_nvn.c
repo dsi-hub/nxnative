@@ -3481,11 +3481,11 @@ static void fstep_tick(const win_t *o, int c) {
     g_fs.no_payback = fps_high();   // at 120 fps a game may step by its target, not by the step: a late frame is slow motion there, so three raise the hold whatever the average (while fps_hold allows it, fstep_kmax)
     g_fs.gpu_on = gpu_on; g_fs.gpu = gpu;   // an idle GPU's late frames do not step up; a hold the GPU does not explain is probed (nvn_fstep.h)
     int n = nvn_fstep_next(&g_fs, shown, cost, kmin, kmax, fixed, cslow || gslow);
-    // A main that never steps below the measured frame time (state +0x3c, +0x38: Ocarina of Time's stub) moves by the larger of the two. The debt takes what that adds to the
+    // A main that never steps below the measured frame time (state +0x1c4, +0x1c0: Ocarina of Time's stub; FSTEP_FT_OFF) moves by the larger of the two. The debt takes what that adds to the
     // step, or the next steps pay the same time back again (nvn_fstep_moved); floor_sum is that share of the game's time, which the stub's count of vsyncs does not hold
     static double floor_sum, floor0;
-    if (dm_fps_state && !fixed && __atomic_load_n((uint32_t *)(dm_fps_state + 0x3c), __ATOMIC_RELAXED)) {
-        uint32_t fb = __atomic_load_n((uint32_t *)(dm_fps_state + 0x38), __ATOMIC_RELAXED); float fs; memcpy(&fs, &fb, sizeof fs);
+    if (dm_fps_state && !fixed && __atomic_load_n((uint32_t *)(dm_fps_state + FSTEP_FT_MARK_OFF), __ATOMIC_RELAXED)) {
+        uint32_t fb = __atomic_load_n((uint32_t *)(dm_fps_state + FSTEP_FT_OFF), __ATOMIC_RELAXED); float fs; memcpy(&fs, &fb, sizeof fs);
         double moved = (double)fs * fstep_hz();
         if (moved > n) { floor_sum += moved - n; nvn_fstep_moved(&g_fs, moved); }
     }
@@ -3502,7 +3502,7 @@ static void fstep_tick(const win_t *o, int c) {
             if (half && !fstep_hold()) { LOG("[RED] DM_FPS_HALF_RATE=1 needs the hold (DM_FPS_HOLD is off): not asking for the half rate"); half = 0; }
             if (half) LOG("[nvn] frame step: the game is asked for its half rate (two calcs a drawn frame) while the hold is 2 vsyncs or more (DM_FPS_HALF_RATE)");
         }
-        uint32_t want = half && g_fs.k >= 2 && !fixed;
+        uint32_t want = half && g_fs.k >= 2 * kv && !fixed;   // a hold of 2 vsyncs or more (kv ticks a vsync: 40 fps, 3 ticks, is not half rate)
         if (want != was && nhalf < 40) LOG("[nvn] frame step: half rate %s at present %llu (hold %d)%s", want ? "asked for" : "no longer asked for", (unsigned long long)o->presents, g_fs.k, ++nhalf == 40 ? "; further changes not logged" : "");
         was = want; __atomic_store_n((uint32_t *)(dm_fps_state + 0x44), want, __ATOMIC_RELAXED);
     }
@@ -3580,10 +3580,10 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     if (fps_high()) high_cap_tick();
     int movie = dm_movie_hz();
     if (dm_fps_state) __atomic_store_n((uint32_t *)(dm_fps_state + 4), (uint32_t)(movie != 0), __ATOMIC_RELAXED);   // the stubs' copy of the movie state (hle.h)
-    if (dm_fps_state && __atomic_load_n((uint32_t *)(dm_fps_state + 0x3c), __ATOMIC_RELAXED) && !dm_detclock_enabled()) {   // a main that steps by the frame time (patch_nso.py FRAME_STEP, +0x38)
+    if (dm_fps_state && __atomic_load_n((uint32_t *)(dm_fps_state + FSTEP_FT_MARK_OFF), __ATOMIC_RELAXED) && !dm_detclock_enabled()) {   // a main that steps by the frame time (Ocarina of Time's stub, FSTEP_FT_OFF)
         static int on = -1; static nvn_fdelta fd;
         if (on < 0) { const char *e = getenv("DM_FRAME_DELTA"); on = !e || strcmp(e, "0"); LOG("[nvn] game step from the measured frame time: %s", on ? "on" : "off (DM_FRAME_DELTA=0)"); }
-        if (on) { float s = nvn_fdelta_next(&fd, now_ns()); uint32_t b; memcpy(&b, &s, sizeof b); __atomic_store_n((uint32_t *)(dm_fps_state + 0x38), b, __ATOMIC_RELAXED); }
+        if (on) { float s = nvn_fdelta_next(&fd, now_ns()); uint32_t b; memcpy(&b, &s, sizeof b); __atomic_store_n((uint32_t *)(dm_fps_state + FSTEP_FT_OFF), b, __ATOMIC_RELAXED); }
     }
     int c = fps_step_cap();
     if (dm_fps_state) { static int was; if (c != was) { char why[64] = ""; if (movie) snprintf(why, sizeof why, " (a movie of %d pictures a second)", movie); else if (c == 30 && was > 30 && thermal_capped()) snprintf(why, sizeof why, " (thermal state serious)");

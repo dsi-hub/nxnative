@@ -42,7 +42,9 @@ struct SettingsFile: Decodable { let settings: [Setting] }
 func offeredOptions(_ s: Setting, current: String?) -> [[String]] {
     let options = s.options ?? []
     #if canImport(UIKit)
-    guard s.env == "DM_FPS_TARGET", front_screen_max_fps() < 120 else { return options }
+    guard front_screen_max_fps() < 120 else { return options }
+    if s.env == "DM_FRAME_MODE" { return options.filter { $0[0] != "4" || $0[0] == current } }   // HookLink X4: the 40 fps mode
+    guard s.env == "DM_FPS_TARGET" else { return options }
     return options.filter { ($0[0] != "120" && $0[0] != "40") || $0[0] == current }
     #else
     return options
@@ -65,7 +67,7 @@ final class LauncherModel: ObservableObject {
         let mode = values[fm.env] ?? fm.def, gen = values[fg.env] ?? fg.def
         if gen != (old[fg.env] ?? fg.def) {
             let on = gen == fg.onValue
-            let want = on ? (mode == "0" ? "3" : mode == "1" ? "2" : mode) : (mode == "3" ? "0" : mode == "2" ? "1" : mode)
+            let want = on ? (mode == "0" ? "3" : mode == "1" || mode == "4" ? "2" : mode) : (mode == "3" ? "0" : mode == "2" ? "1" : mode)   // 40 fps + frame generation: 30 + frame generation
             if want != mode, fm.options?.contains(where: { $0[0] == want }) ?? false { values[fm.env] = want }
         } else if mode != (old[fm.env] ?? fm.def) {
             let want = mode == "2" || mode == "3" ? fg.onValue : fg.offValue

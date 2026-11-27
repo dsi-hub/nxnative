@@ -19,7 +19,7 @@ def frame_step_at(ctx, at):
     site = base + at
     fs_site(site, '2818201e')   # fdiv s8,s1,s0
     start = here()
-    ORIG, COUNTED, n = 24, 13, [0]   # the original division is word 24 of the stub, the ratio starts at word 13 (both checked below); n counts the words emitted
+    ORIG, COUNTED, n = 27, 13, [0]   # the original division is word 24 of the stub, the ratio starts at word 13 (both checked below); n counts the words emitted
     def put(w): emit(w); n[0] += 1
     def cbz_w17_orig(): return 0x34000000 | (((ORIG - n[0]) & 0x7FFFF) << 5) | 17   # from this word to word ORIG
     put(ADRP(16, here(), FS_STATE_OFF))
@@ -37,37 +37,47 @@ def frame_step_at(ctx, at):
     put(ADRP(17, here(), FS_STATE_OFF))
     put(0xf9001a30)             # str x16,[x17,#0x30]    vsyncs stepped
     assert n[0] == COUNTED, f'frame_step: the ratio starts at word {n[0]}, the tbnz goes to word {COUNTED}'
-    for w in (0x1e210808,   # fmul s8,s0,s1          step × base rate
-              0x52a84e10,   # mov w16,#0x42700000    60.0
-              0x1e270200,   # fmov s0,w16
-              0x1e201908):  # fdiv s8,s8,s0          / 60
+    # HookLink X4: the step in the page's unit (state +0x38: 120, written by the loader for this stub's FRAME_STEP_120, so 2 / 3 / 4 ticks are 60 / 40 / 30 fps; 0 divides by 60),
+    # nxnative main's 40 fps (PR #2840). The page is taken again: on the tbnz path x17 holds the step, not the page
+    put(0x1e210808)             # fmul s8,s0,s1          step × base rate
+    put(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xb9403a10,   # ldr w16,[x16,#0x38]    the step's ticks a second (0 = 60)
+              0x35000050,   # cbnz w16,+2
+              0x52800790,   # mov w16,#60
+              0x1e230200,   # ucvtf s0,w16
+              0x1e201908):  # fdiv s8,s8,s0          / the unit
         put(w)
     # Never below the measured frame time: with the hold off (DM_FPS_HOLD off) or past the longest step, a frame that ran long still moves the game by its real time
-    # (state +0x38, seconds, the host's mean of recent present intervals; 0 at the target; +0x3c marks a main that reads it). From PR #1543, found by gunvalk (Lichii PR #216).
+    # (state +0x1c0, seconds, the host's mean of recent present intervals; 0 at the target; +0x1c4 marks a main that reads it; +0x38 / +0x3c before HookLink X4, where main's
+    # tick unit now is). From PR #1543, found by gunvalk (Lichii PR #216).
     # The host takes what this adds to the step off its debt (nvn_fstep_moved), or the step paid the same time back again: 9% fast at frames of 1.8 vsyncs with the hold off.
     # Every branch target above is computed: with these words inserted, main's fixed offsets (+13, +11) landed inside this block, and an iPhone 18 Pro Max faulted at
     # x17 + 0x3c with x17 = 0 on the first frame, before the host had decided a step. The page is taken again into x16, PR #1543's own sequence: in rewritten code x17 does
     # not survive a store
     put(ADRP(16, here(), FS_STATE_OFF))
     for w in (0x52800031,   # mov w17,#1
-              0xb9003e11,   # str w17,[x16,#0x3c]    this main reads the frame time
-              0xbd403a00,   # ldr s0,[x16,#0x38]     seconds; 0 = at the target
+              0xb901c611,   # str w17,[x16,#0x1c4]   this main reads the frame time
+              0xbd41c200,   # ldr s0,[x16,#0x1c0]    seconds; 0 = at the target
               0x1e210800,   # fmul s0,s0,s1          × base rate
               0x1e204908):  # fmax s8,s8,s0
         put(w)
     put(B(here(), site + 4))
     assert n[0] == ORIG, f'frame_step: the original division is word {n[0]}, the cbz branches go to word {ORIG}'
     emit(0x1e201828); emit(B(here(), site + 4))   # orig: fdiv s8,s1,s0; back
-    fs_put(site, [B(site, start)], 'frame ratio: the host\'s step × base rate / 60 (never below the measured frame time) instead of base rate / the game\'s frame rate (state page target fps; 0 = the game\'s ratio)')
+    fs_put(site, [B(site, start)], 'frame ratio: the host\'s step × base rate / its unit (state +0x38: 120 = ticks of 1/120 s, else 60; never below the measured frame time) instead of base rate / the game\'s frame rate (state page target fps; 0 = the game\'s ratio)')
+    ctx.capabilities.add('FRAME_STEP_120')   # takes its step in ticks of 1/120 s: the loader writes 120 at +0x38, and 40 fps (3 ticks) is offered
     dynamic_resolution(ctx)
-    if ctx.base == 0x6e6be0: render_scale(ctx)   # v131072 only (fixed addresses verified on that build): the launcher's Render scale (state +0x10)
+    if ctx.base != 0x6e6be0: return   # v0 (1.0.0): the frame ratio and the dynamic resolution only, as nxnative main (its other sites are v131072's fixed addresses)
+    render_scale(ctx)   # v131072 only (fixed addresses verified on that build): the launcher's Render scale (state +0x10)
     wide_view(ctx)
     half_rate(ctx)
     heap_retry(ctx)
     # HookLink X3: nxnative main's screen_shape (the Picture shape row) is not called: it patches the cameras, panes and movie draw HookLink's wide_view / wide_hud
     # patch (and covers screens squarer than 16:9 only, which wide_view already takes). Its movie cuts (MATCH_CUTS) apply
-# HookLink keeps its own stub (the measured frame time at state +0x38 / +0x3c), not main's FRAME_STEP_120 one, which takes +0x38 for its tick unit: no 40 fps and no v0
+# The division's place in each build's function: +0xe4 on v131072; +0x108 on v0 (1.0.0, main+0x6b5900, 0x9a8 bytes), whose function loads three more globals into x21, x23 and x24
+# before it and saves x23 to x25 for them. The rest is the same: s1 the base rate, s0 written again on every path before it is read, neither x16 nor x17 used (nxnative main PR #3319)
 def frame_step(ctx): frame_step_at(ctx, 0xe4)
+def frame_step_v0(ctx): frame_step_at(ctx, 0x108)
 
 # The game's dynamic resolution (game__gfx__DynamicResolutionParam: LoadThreshold, ReduceCounterMax, IncreaseCounterMax and a list of levels, each a ResolutionReduceScale and a
 # Priority; on v131072 levels 0..9 at 0.75..0.333 of 2048x1152, 1536x864 to 683x384). Its update (main+0x805aa0) reads the frame's GPU load (about 0.2 ms a unit) into +0x8, subtracts
@@ -665,6 +675,12 @@ MATCH_FRAME_STEP = {'main': [
      'others': {'dynamic resolution': {'size': 0x294, 'fingerprints': ['7af6ceb0aedf8e0c17dc08ce17fcd6a7cba6d394a0d09e3b504c6d668dc418e7']},   # v131072 main+0x8065e0
                 'dynamic resolution update': {'size': 0xb24, 'fingerprints': ['5a423697838976baf286cffa5e2ceef0d4e037abbcd9d371e90e9e702d61b3d4']},   # main+0x805aa0
                 'half rate request': {'size': 0x938, 'fingerprints': ['cf27987b41456695ce0447d7b711f9a4f2d6424d4f3c04744252ca2cfb47dc2c']}}},   # main+0x650d00
+    # v0 (1.0.0): the same frame ratio and dynamic resolution, their data addresses moved (the level function's blocks laid out differently, the same fields and constants, a leaf,
+    # called twice from the update; the update stores the load at +0x8 and keeps the level at +0x174). Its view-size update and display setup differ from v131072's, so there is
+    # no render scale, wide view or half rate on it. Without this the game's own dynamic resolution runs and drops the 3D views toward its floor (nxnative main PR #3319)
+    {'name': 'frame ratio from the host\'s step', 'size': 0x9a8, 'fingerprints': ['777177e79e876b03bb01e602619c9fbde6b80741d9a256fca0dddb3cabb760d8'], 'stub': frame_step_v0,   # v0 main+0x6b5900
+     'others': {'dynamic resolution': {'size': 0x2a8, 'fingerprints': ['92b72f56e192953782067be61941ecccc148cdc86b5775cc568c3f999877d478']},   # v0 main+0x7e8920
+                'dynamic resolution update': {'size': 0xb30, 'fingerprints': ['07ef7eb8ba36414cd381174d378c640288e3b82b81fe58ca230f5889556f933b']}}},   # v0 main+0x7e7de0
 ]}
 
 # The movie player's pictures per frame. Once a frame the player's update (main+0x3b5ca60 on v131072) adds the frame's time (the time object's +0x18, the frame ratio / 60 s, times

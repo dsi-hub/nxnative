@@ -561,8 +561,8 @@ private struct LauncherView: View {
     @ViewBuilder private var panelRows: some View {
         if let fm = m.settings.first(where: { $0.env == "DM_FRAME_MODE" }) {
             let v = m.values[fm.env] ?? fm.def
-            let state = ["0": "60 fps", "1": "30 fps", "2": "30 + FG", "3": "60 + FG"][v] ?? v
-            let next = ["0": "1", "1": "0", "2": "3", "3": "2"][v] ?? v
+            let state = ["0": "60 fps", "1": "30 fps", "2": "30 + FG", "3": "60 + FG", "4": "40 fps"][v] ?? v
+            let next = Self.nextFrameMode(v, fm)
             let locked = m.fixed.contains(fm.env) || m.presetLocked(fm)
             Button {
                 if !locked, fm.options?.contains(where: { $0[0] == next }) ?? false { m.values[fm.env] = next; UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -648,10 +648,11 @@ private struct LauncherView: View {
         }
         if let fm = m.settings.first(where: { $0.env == "DM_FRAME_MODE" }) {
             let v = m.values[fm.env] ?? fm.def
-            let state = ["0": "60 fps", "1": "30 steady", "2": "30 + FG", "3": "60 + FG"][v] ?? v
+            let state = ["0": "60 fps", "1": "30 steady", "2": "30 + FG", "3": "60 + FG", "4": "40 fps"][v] ?? v
             let what = ["0": "The game at 60, as drawn. Sharp motion, more heat.", "1": "A steady 30 fps. The coolest and most even.",
-                        "2": "A steady 30, shown at 60 with in-between frames. Cool and very stable.", "3": "The game at 60, shown at 120 with in-between frames. Smoothest; needs a cool phone."][v] ?? ""
-            let next = ["0": "1", "1": "0", "2": "3", "3": "2"][v] ?? v
+                        "2": "A steady 30, shown at 60 with in-between frames. Cool and very stable.", "3": "The game at 60, shown at 120 with in-between frames. Smoothest; needs a cool phone.",
+                        "4": "A steady 40 fps on the 120 Hz screen: smoother than 30, cooler than 60."][v] ?? ""
+            let next = Self.nextFrameMode(v, fm)
             out.append(HLTile(title: "Frame rate", state: state, what: what, on: true, locked: lock(fm)) {
                 if fm.options?.contains(where: { $0[0] == next }) ?? false { m.values[fm.env] = next; UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             })
@@ -694,6 +695,11 @@ private struct LauncherView: View {
         munmap(p, size)
         return nil
     }()
+    // The Frame rate tap: 60 → 40 → 30 → 60 where the 40 fps mode is offered (a 120 Hz screen, a build with FRAME_STEP_120), else 60 ↔ 30; with frame generation 30 + FG ↔ 60 + FG
+    static func nextFrameMode(_ v: String, _ fm: Setting) -> String {
+        let has40 = offeredOptions(fm, current: v).contains { $0[0] == "4" }
+        switch v { case "0": return has40 ? "4" : "1"; case "4": return "1"; case "1": return "0"; case "2": return "3"; case "3": return "2"; default: return v }
+    }
     private var memoryLimitNote: String? {
         let phys = Double(ProcessInfo.processInfo.physicalMemory), room = Double(os_proc_available_memory())
         guard phys > 0, room > 0, room < phys * 0.6 else { return nil }
