@@ -19,6 +19,7 @@
 #if TARGET_OS_IPHONE
 #include <os/proc.h>   // os_proc_available_memory
 #endif
+__attribute__((weak)) void dm_gfx_memtrim_critical(void) {}   // nvn_mtl.m (the host tests link no graphics)
 
 #define SWITCH_ALIAS  DM_SWITCH_ALIAS    // a Switch's alias region: 64 GB
 #define SWITCH2_ALIAS DM_SWITCH2_ALIAS   // a Switch 2's alias region on Mac: 128 GB
@@ -402,7 +403,7 @@ static void mem_init_once(void) {
     if (g_as == MAP_FAILED) {
 #if TARGET_OS_IPHONE
         if (g_reserve > ((size_t)6 << 30))
-            die("reserve guest AS (%.2f GiB, errno %d): on iOS this requires the com.apple.developer.kernel.extended-virtual-addressing entitlement", g_reserve / 1073741824.0, errno);
+            die("reserve guest AS (%.2f GiB, errno %d): on iOS this requires the com.apple.developer.kernel.extended-virtual-addressing entitlement; install the app again with iLoader (a free Apple ID through Sideloadly leaves it out)", g_reserve / 1073741824.0, errno);
 #endif
         die("reserve guest AS (%.2f GiB, errno %d)", g_reserve / 1073741824.0, errno);
     }
@@ -1432,6 +1433,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             double held, room;
             if (mem_cutoff_hit(&held, &room)) {
                 pthread_mutex_unlock(&g_map_lock);
+                dm_gfx_memtrim_critical();   // HookLink X3.1: the graphics side gives back what no frame needs before the SDK's retry (nvn_mtl.m mem_trim)
                 static _Atomic int ncut; if (atomic_fetch_add(&ncut, 1) < 8) LOG("[RED] [mem] MapPhysicalMemory +%#zx refused by the memory cutoff: %.2f GB held, %.2f GB left to the limit, %.2f GB mapped (ResultLimitReached: the SDK frees cached pages and retries; DM_MEM_CUTOFF_MB, DM_MEM_ROOM_MIN_MB)",
                                                                        size, held, room, atomic_load(&g_alias_mapped) / 1073741824.0);
                 regs[0] = 0x10801; return 0;

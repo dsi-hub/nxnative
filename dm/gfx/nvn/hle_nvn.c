@@ -2049,8 +2049,8 @@ static void gfx_resume_locked(void) {
     dm_fstep_settle();
     pthread_cond_broadcast(&g_susp_cv);
 }
-static void gfx_drain_worker(void *unused) {
-    (void)unused;
+static void gfx_drain_worker(void *ctx) {
+    const uint64_t gen = (uint64_t)(uintptr_t)ctx;   // the drain this worker owns (g_drain_generation): a later one, or the foreground's late resume, takes over from it
     mtl_drop_queued_presents();
     pthread_mutex_lock(&g_susp_mu);
     while (g_inflight_api) pthread_cond_wait(&g_susp_cv, &g_susp_mu);
@@ -2065,6 +2065,11 @@ static void gfx_drain_worker(void *unused) {
     mtl_suspend_drain();
 
     pthread_mutex_lock(&g_susp_mu);
+    if (gen != g_drain_generation) {   // HookLink X3.1: the foreground resumed without it (gfx_late_resume) or a newer drain owns the gate now
+        pthread_mutex_unlock(&g_susp_mu);
+        LOG("[nvn] an earlier suspend's drain finished late (#%llu, now #%llu): nothing to do", (unsigned long long)gen, (unsigned long long)g_drain_generation);
+        return;
+    }
     g_draining = 0;
     int background = g_background;
     if (background) pthread_cond_broadcast(&g_susp_cv);
@@ -2081,16 +2086,31 @@ static void gfx_archive_worker(void *unused) {
 static void gfx_suspend_timeout(void *step) {
     LOG("[RED] suspend: graphics did not drain in 3 s while waiting for %s; new work stays paused until the drain finishes and the app is in the foreground", (const char *)step);
 }
+// HookLink X3.1: back in the foreground with the background's drain still waiting ("graphics did not drain in 3 s ... Metal presents, copies or submissions"), the gate stayed
+// closed until that drain ended, and on an iPhone 17 Pro it never did: the game came back at 0 fps after switching to another app, for good (Discord #bug-reports, 2026-11-23).
+// The drain only keeps the GPU quiet while iOS forbids it work; in the foreground the GPU runs again, so 2 s after the return a drain still waiting no longer holds the game:
+// the gate opens, presents run, and that drain's own end is ignored (its generation is old)
+static void gfx_late_resume(void *ctx) {
+    const uint64_t gen = (uint64_t)(uintptr_t)ctx;
+    pthread_mutex_lock(&g_susp_mu);
+    int go = !g_background && g_susp && g_draining && gen == g_drain_generation;
+    const char *step = atomic_load(&g_drain_step);
+    if (go) { g_draining = 0; g_drain_generation++; gfx_resume_locked(); }
+    pthread_mutex_unlock(&g_susp_mu);
+    if (go) LOG("[RED] resume: the background's drain was still waiting for %s 2 s after the app came back; graphics resumed without it", step ? step : "?");
+}
 void dm_gfx_suspend(int on) {
     const uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 3000000000ull;
     pthread_mutex_lock(&g_susp_mu);
     if (!on) {
         g_background = 0;
-        int resumed = g_susp && !g_draining;
+        int resumed = g_susp && !g_draining, late = g_susp && g_draining;
         if (resumed) gfx_resume_locked();
         else pthread_cond_broadcast(&g_susp_cv);
+        uint64_t gen = g_drain_generation;
         pthread_mutex_unlock(&g_susp_mu);
         if (resumed) LOG("[nvn] graphics resumed");
+        if (late) dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), (void *)(uintptr_t)gen, gfx_late_resume);
         return;
     }
     if (!g_background && !atomic_exchange(&g_archive_handoff, 1))
@@ -2101,7 +2121,7 @@ void dm_gfx_suspend(int on) {
         g_drain_generation++;
         mtl_set_present_suspended(1);
         atomic_store(&g_drain_step, "queued presents or graphics calls already in progress");
-        dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), NULL, gfx_drain_worker);
+        dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), (void *)(uintptr_t)g_drain_generation, gfx_drain_worker);
     }
     uint64_t generation = g_drain_generation;
     const char *timed_out = NULL;

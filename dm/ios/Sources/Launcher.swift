@@ -673,6 +673,7 @@ private struct LauncherView: View {
         // HookLink X3: an install signed without the increased-memory-limit entitlement gets about half the phone's memory (an iPhone 17 Pro had 5.97 GB of room where a 12 GB
         // phone with it has 7.97; HookLink review 2026-11-17), and the game is ended in busy places. The launcher's own footprint is small, so its room is the app's limit
         if let note = memoryLimitNote { n.append(note) }
+        if let note = Self.addressSpaceNote { n.append(note) }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { n.append("Low Power Mode is on: iOS slows the phone, and the game will drop frames. Turn it off in Settings \u{2192} Battery.") }
         switch ProcessInfo.processInfo.thermalState.rawValue {
         case 2...: n.append("The phone is hot: the game will run slower until it cools. A short break helps.")
@@ -681,6 +682,18 @@ private struct LauncherView: View {
         }
         return n
     }
+    // HookLink X3.1: an install without the extended-virtual-addressing entitlement can't reserve the game's address space, and the game ended the moment Play was tapped
+    // ("FATAL reserve guest AS"; an iPhone Duo signed by Sideloadly with a free Apple ID, Discord #bug-reports 2026-11-24, fixed by installing with iLoader). The host reserves
+    // about 24.5 GB at start (hle_svc.c mem_init_once): the same reservation tried here once, then given back, says so before Play
+    private static let addressSpaceNote: String? = {
+        let size = 0x6_2000_0000   // Ocarina of Time's mem_reserve (game.tsv), the alias region at its iPhone size
+        guard let p = mmap(nil, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0), p != UnsafeMutableRawPointer(bitPattern: -1) else {
+            fputs("launcher: a 24.5 GB address-space reservation failed (errno \(errno)): the extended-virtual-addressing entitlement is missing\n", stderr)
+            return "This install can't reserve the memory space the game needs, so it will close as soon as it starts. Install it again with iLoader: a free Apple ID through Sideloadly leaves out the extended virtual addressing it needs."
+        }
+        munmap(p, size)
+        return nil
+    }()
     private var memoryLimitNote: String? {
         let phys = Double(ProcessInfo.processInfo.physicalMemory), room = Double(os_proc_available_memory())
         guard phys > 0, room > 0, room < phys * 0.6 else { return nil }
