@@ -29,17 +29,24 @@ private struct CloudSavesSection: View {
             }
             Button(folder.isEmpty ? "Choose a folder in iCloud Drive…" : "Choose a different folder…") { picking = true }
                 .disabled(checking)
-                // The sheet sits on the button, not on the Section: SwiftUI hands a Section's modifiers to every row, so one tap presented a picker per row and they invalidated each other (LNPANDY/NX2Apple#315).
-                .sheet(isPresented: $picking) {
-                    DocumentPicker(types: [.folder]) { url in
-                        picking = false
+                // The picker sits on the button, not on the Section: SwiftUI hands a Section's modifiers to every row, so one tap presented a picker per row and they invalidated each other (LNPANDY/NX2Apple#315).
+                // HookLink X4: SwiftUI's own fileImporter, as nxnative main's launcher (8b80c5d58), not a DocumentPicker in a sheet: this section already sits in the Extras page's sheet, and
+                // the picker wrapped as a child of a second sheet's hosting controller could come up blank or close at once
+                .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+                    switch result {
+                    case .success(let url):
                         if dm_store_cloud_saves(url) {
                             note = "Saved. The game uses this folder when you press Play."
                             refresh()
                         } else {
                             note = "That folder could not be remembered — try a different one."
                         }
-                    } onCancel: { picking = false }
+                    case .failure(let error):
+                        let ns = error as NSError
+                        if error is CancellationError || (ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError) { return }
+                        fputs("launcher: cloud-save folder picker failed: \(error.localizedDescription)\n", stderr)
+                        note = "That folder could not be opened — try a different one."
+                    }
                 }
             if !folder.isEmpty {
                 Button("Turn off cloud saves", role: .destructive) {
@@ -309,7 +316,7 @@ private struct LauncherView: View {
     @State private var cheatsOn: Set<String> = Set((UserDefaults.standard.string(forKey: "hooklink.cheats") ?? "").split(separator: "\n").map(String.init))
 
     private var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
-    private var version: String { (info("HookLinkVersion") as? String) ?? "X3" }   // no build sets HookLinkVersion: this is the version shown (HookLink X3, the VX3 line); raise it with each HookLink release
+    private var version: String { (info("HookLinkVersion") as? String) ?? "X4" }   // no build sets HookLinkVersion: this is the version shown (HookLink X4, the VX4 line); raise it with each HookLink release
     private var playRows: [Setting] {
         let want = ["DM_FRAME_MODE", "DM_RENDER_SCALE", "DM_DYNAMIC_RESOLUTION", "DM_WIDE_VIEW", "DM_PAD_THEME"]
         return want.compactMap { e in m.settings.first { $0.env == e } }
