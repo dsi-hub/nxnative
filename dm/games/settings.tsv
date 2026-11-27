@@ -27,9 +27,11 @@ DM_PRESET	toggle	potato/standard	0	DM_GAME_POTATO_N!=0	Game	Potato mode	The ligh
 DM_OPMODE	choice	1=Docked,0=Handheld	DM_GAME_OPMODE	always	Game	Console mode		level=basic
 DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling	Uses more GPU time and can increase heat.
 DM_UPSCALER	choice	game=Game's own,metalfx=MetalFX	metalfx	DM_GAME_UPSCALER_N!=0	Game	Game's upscaler	MetalFX is the default in HookLink: Apple's scaler takes far less GPU time than the game's own network on an iPhone (HookLink issue 3: an iPhone 17 Pro ran 30 fps + frame generation at 14-20 ms of GPU with it)
+DM_NVN_ANISO	choice	0=Game default,2=2x,4=4x,8=8x,16=16x	0	platform:mac&gfxapi:nvn	Game	Texture filtering	Sharper ground and walls seen at an angle. 16x costs little on a Mac.
 DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
 DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
-DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen. Health bars, subtitles or maps near the edges can be cut off. A full-screen picture without cropping needs a patch for each game.
+DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	fit	always	Game	Picture	Fill crops the game's 16:9 picture to cover the screen. Health bars, subtitles or maps near the edges can be cut off. A full-screen picture without cropping needs a patch for each game.
+DM_ROTATION	choice	auto=Automatic,landscape=Landscape,portrait=Portrait	auto	platform:ios	Game	Rotation
 DM_SHOW_FPS	toggle	-	build:DM_SHOW_FPS	platform:ios	Game	Frame-rate counter
 DM_SHOW_HEAT_BATTERY	toggle	-	0	platform:ios	Game	Heat and battery	Adds the phone's heat and the battery with the play time it leaves under the frame rate.	needs=DM_SHOW_FPS=1
 DM_FRAMEGEN_SCALE	choice	1=Full,0.75=Lighter	build:DM_FRAMEGEN_SCALE_DEFAULT:1	gfxapi:nvn	Game	Frame generation size	Lighter makes the in-between frames at 0.75 of the picture's size, and MetalFX scales the picture back up: about half of frame generation's GPU time, for a slightly softer picture, the HUD too. Recommended: Full; Lighter if frames drop in busy areas.	needs=DM_FRAMEGEN=1
@@ -43,7 +45,7 @@ DM_RUMBLE	toggle	-	1	always	Controls	Game rumble		level=basic
 DM_RUMBLE_GAIN	range	0:3:0.1	1.0	always	Controls	Rumble strength		needs=DM_RUMBLE=1
 DM_RUMBLE_MIN	range	0:0.9:0.05	0	always	Controls	Rumble cutoff
 DM_PAD_PRESS_TO_JOIN	toggle	-	0	always	Controls	Press a button to join
-DM_SW2	toggle	-	0	platform:mac	Controls	Switch 2 controllers	Plays Joy-Con 2 and Pro Controller 2 over Bluetooth: hold Sync on one during the game to pair it. macOS asks once for Bluetooth access.
+DM_SW2	toggle	-	0	always	Controls	Switch 2 controllers	Plays Joy-Con 2 and Pro Controller 2 over Bluetooth: hold Sync on one during the game to pair it (on iPhone and iPad, after each start). The system asks once for Bluetooth access.
 DM_WIDE_VIEW	toggle	-	0	platform:ios	Game	Wide view (experimental)	Fills the whole iPhone screen with a wider 3D view; the HUD, menus and movies stay 16:9 in the middle. Experimental: slower and warmer (about a fifth more pixels). On an unfolded iPhone Duo or an iPad it fills the squarer screen with a taller view instead (not tested yet; the HUD is a little narrow there). Takes effect the next time the game starts.
 DM_WIDE_HUD	toggle	-	1	platform:ios	Game	Wide view: HUD in the middle	Keeps the HUD, menus and movies at their 16:9 shape in the middle of the wider picture. Off spreads them over the whole screen.	needs=DM_WIDE_VIEW=1
 DM_SCREEN_ASPECT	choice	auto=Match screen?platform:ios,1.6=MacBook (16:10)?platform:mac,1.43=iPhone Duo screen (1.43:1),0=16:9 (Switch)	auto|0	fixups:SCREEN_ASPECT	Game	Picture shape	Taller shapes render more pixels and can increase GPU time and heat.

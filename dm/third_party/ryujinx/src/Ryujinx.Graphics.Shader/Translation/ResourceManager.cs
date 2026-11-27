@@ -24,6 +24,7 @@ namespace Ryujinx.Graphics.Shader.Translation
         private readonly SetBindingPair[] _sbSlotToBindingMap;
         private uint _sbSlotWritten;
         private uint _sbSlotBounded;   // nxnative: TranslationFlags.MetalStorageBounds
+        private int _textureQueryBinding = -1;
 
         private readonly Dictionary<int, int> _sbSlots;
         private readonly Dictionary<int, int> _sbSlotsReverse;
@@ -148,6 +149,20 @@ namespace Ryujinx.Graphics.Shader.Translation
             }
 
             return HmmaScratchMemoryId;
+        }
+
+        // nxnative: a mesh shader's stage input (ISBERD modes 0x30 / 0x34 / 0x38, the payload its task wrote) as a shared memory of its own, when the job keeps it apart from stage_memory
+        // (QueryAmpereStageInputWords). dmsh_meshstage.py backs it with the device buffer the task stored its payload in: Metal holds an object payload to 16 KB and threadgroup memory to 32 KB
+        public int StageInputMemoryId { get; private set; } = -1;
+
+        public int GetStageInputMemoryId(int words)
+        {
+            if (StageInputMemoryId < 0)
+            {
+                StageInputMemoryId = Properties.AddSharedMemory(new MemoryDefinition("dm_stage_in", AggregateType.Array | AggregateType.U32, words));
+            }
+
+            return StageInputMemoryId;
         }
 
         public void SetVertexAsComputeLocalMemories(ShaderStage stage, InputTopology inputTopology)
@@ -384,6 +399,18 @@ namespace Ryujinx.Graphics.Shader.Translation
         // nxnative: the shader's raw pointer sources (GlobalToStorage.FindPointerSite), by (storage buffer cb slot, cb word, byte offset of the pointer word); the value is the site number
         public readonly Dictionary<(int, int, int), int> PointerSites = new();
 
+        public int GetTextureQueryBinding()
+        {
+            if (_textureQueryBinding < 0)
+            {
+                SetBindingPair binding = _gpuAccessor.CreateStorageBufferBinding(0);
+                AddNewStorageBuffer(binding.SetIndex, binding.Binding, "nvn_texture_query");
+                _textureQueryBinding = binding.Binding;
+            }
+
+            return _textureQueryBinding;
+        }
+
         public bool TryGetStorageBufferBinding(int sbCbSlot, int sbCbOffset, bool write, out int binding)
         {
             if (!TryGetSbSlot((byte)sbCbSlot, (ushort)sbCbOffset, out int slot))
@@ -407,9 +434,10 @@ namespace Ryujinx.Graphics.Shader.Translation
                 _sbSlotWritten |= 1u << slot;
             }
 
-            // nxnative: a storage buffer whose address is in a game uniform slot (c[3] and up) or was pushed (c[24]) has no size: its accesses are bounded by the host's
-            // length table (TranslationFlags.MetalStorageBounds). NVN's own storage buffer table (c[0]) and the host's pool table (GlobalToStorage.GmemMapCbSlot) are not
-            if (StorageBounds && sbCbSlot >= Constants.NxFirstUniformSlot && sbCbSlot != Optimizations.GlobalToStorage.GmemMapCbSlot && (_sbSlotBounded & (1u << slot)) == 0)
+            // nxnative: every game storage buffer (NVN's own c[0] table, game uniform slots c[3]+, and push constants c[24]) is bounded by the host's
+            // length table (TranslationFlags.MetalStorageBounds), matching Switch's GPU page table when a binding reaches past a sparse pool's mapped run
+            // (out-of-bounds loads return 0, stores/atomics are dropped). Only the host's raw global-memory pool table (GlobalToStorage.GmemMapCbSlot) stays unbounded
+            if (StorageBounds && sbCbSlot != Optimizations.GlobalToStorage.GmemMapCbSlot && (_sbSlotBounded & (1u << slot)) == 0)
             {
                 _sbSlotBounded |= 1u << slot;
                 Properties.AddBoundedStorageBuffer(setAndBinding.Binding, slot);
