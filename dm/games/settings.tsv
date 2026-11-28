@@ -66,4 +66,5 @@ DM_PSO_PREBUILD	toggle	-	1	gfxapi:nvn	Performance	Pipeline prebuild	The first st
 DM_NVN_ENC_THREAD	toggle	-	1|DM_GAME_ENC_THREAD	gfxapi:nvn	Performance	Encode thread
 DM_NVN_TEX_MIP_SKIP	toggle	512/0	1|0	gfxapi:nvn	Performance	Texture memory saver	Large textures are made without their sharpest detail level: about a quarter of their memory and shorter area loads, slightly softer up close. On by default on iPhone (kid-with-sword-remake L7).
 DM_FPS_HOLD	toggle	on/off	DM_GAME_FPS_HOLD	DM_GAME_FPS_TARGET!=0	Performance	Hold frames when late
+DM_FRAME_DELTA	toggle	-	1	fixups:FRAME_STEP_120	Performance	Measured game step	The game moves by the time each frame really took, so it keeps its normal speed when a frame is late. Turn it off for a steady 30 fps on a phone that cannot hold the frame rate in busy places (HookLink issue 3): the game then slows down a little with the frame rate instead. Recommended: on.
 DM_METAL_HUD	toggle	-	0	always	Performance	Performance HUD
