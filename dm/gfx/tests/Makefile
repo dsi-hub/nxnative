@@ -385,8 +385,8 @@ t_framegen: t_framegen.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_framegen.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
 .PHONY: check_t_framegen
 check_t_framegen: t_framegen
-	MTL_DEBUG_LAYER=1 ./t_framegen
-	MTL_DEBUG_LAYER=1 ./t_framegen size
+	./t_framegen   # no MTL_DEBUG_LAYER: macOS 26.7's MetalFX asserts `_outputTextureBarrierStages not set` inside its spatial scaler's encode under the debug layer (no API in the 27.2 SDK sets it); the 36 checks pass without it
+	./t_framegen size
 t_reorder_chain: t_reorder_chain.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_reorder_chain.m $(MTL_T_SRC) $(FW)
 check_t_reorder_chain: RUN_ENV = MTL_DEBUG_LAYER=1
@@ -528,7 +528,7 @@ check_t_geometry_mesh: t_geometry_mesh
 	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; python3 test_dmsh_geometry.py --fixture "$$work"; MTL_DEBUG_LAYER=1 ./t_geometry_mesh "$$work"; DM_NVN_GEO_MESH_RUN=0 MTL_DEBUG_LAYER=1 ./t_geometry_mesh "$$work"; DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_geometry_mesh "$$work"
 .PHONY: check_t_feedback
 check_t_feedback: t_feedback
-	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; python3 test_dmsh_fetch.py --fixture "$$work"; DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=0 DM_NVN_CUT_BUSY=2 MTL_DEBUG_LAYER=1 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=0 DM_NVN_CUT_BUSY=0 MTL_DEBUG_LAYER=1 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=1 DM_NVN_CUT_BUSY=2 MTL_DEBUG_LAYER=1 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=1 DM_NVN_SUB_IDLE_FB=1 MTL_DEBUG_LAYER=1 ./t_feedback "$$work"
+	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; python3 test_dmsh_fetch.py --fixture "$$work"; DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 DM_NVN_POOL_SKIP_RETIRED=0 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=0 DM_NVN_CUT_BUSY=2 MTL_DEBUG_LAYER=1 DM_NVN_POOL_SKIP_RETIRED=0 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=0 DM_NVN_CUT_BUSY=0 MTL_DEBUG_LAYER=1 DM_NVN_POOL_SKIP_RETIRED=0 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 DM_NVN_POOL_SKIP_RETIRED=0 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=1 DM_NVN_CUT_BUSY=2 MTL_DEBUG_LAYER=1 DM_NVN_POOL_SKIP_RETIRED=0 ./t_feedback "$$work"; DM_NVN_ENC_THREAD=1 DM_NVN_SUB_IDLE_FB=1 MTL_DEBUG_LAYER=1 DM_NVN_POOL_SKIP_RETIRED=0 ./t_feedback "$$work"
 t_mip_extent: t_mip_extent.m ../nvn/hle_nvn.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(GFX) $(GFX_H)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_mip_extent.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
 .PHONY: check_t_mip_extent
@@ -796,9 +796,9 @@ t_rt_recycle: t_rt_recycle.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_rt_recycle.m $(MTL_T_SRC) $(FW)
 .PHONY: check_t_rt_recycle
 check_t_rt_recycle: t_rt_recycle
-	DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_rt_recycle
-	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_rt_recycle
-	DM_NVN_RT_RECYCLE=0 MTL_DEBUG_LAYER=1 ./t_rt_recycle
+	DM_NVN_RES_PLACED_PARENT=1 DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_rt_recycle
+	DM_NVN_RES_PLACED_PARENT=1 DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_rt_recycle
+	DM_NVN_RES_PLACED_PARENT=1 DM_NVN_RT_RECYCLE=0 MTL_DEBUG_LAYER=1 ./t_rt_recycle
 t_pkg_spare: t_pkg_spare.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_pkg_spare.m $(MTL_T_SRC) $(FW)
 t_pkg_evict: t_pkg_evict.m $(MTL_T_DEP)
@@ -807,8 +807,8 @@ t_mem_census: t_mem_census.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_mem_census.m $(MTL_T_SRC) $(FW)
 .PHONY: check_t_mem_census
 check_t_mem_census: t_mem_census
-	DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_mem_census
-	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_mem_census
+	DM_NVN_RES_PLACED_PARENT=1 DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_mem_census
+	DM_NVN_RES_PLACED_PARENT=1 DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_mem_census
 t_storage_pair: t_storage_pair.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_storage_pair.m $(MTL_T_SRC) $(FW)
 .PHONY: check_t_storage_pair
@@ -1115,8 +1115,8 @@ t_pool_cow_residency: t_pool_cow_residency.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_pool_cow_residency.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
 .PHONY: check_t_pool_cow_residency
 check_t_pool_cow_residency: t_pool_cow_residency
-	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_pool_cow_residency
-	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_pool_cow_residency
+	DM_NVN_RES_PLACED_PARENT=1 MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_pool_cow_residency
+	DM_NVN_RES_PLACED_PARENT=1 MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_pool_cow_residency
 
 # CPU phase profiler (DM_NVN_CPUPROF=1): reports from the replay thread at mtl_sub_commit, not from mtl_stats on the presenting thread (PR #1999)
 t_cpuprof: t_cpuprof.m $(MTL_T_DEP)
