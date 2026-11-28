@@ -318,7 +318,7 @@ private struct LauncherView: View {
     private var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     private var version: String { (info("HookLinkVersion") as? String) ?? "X4" }   // no build sets HookLinkVersion: this is the version shown (HookLink X4, the VX4 line); raise it with each HookLink release
     private var playRows: [Setting] {
-        let want = ["DM_FRAME_MODE", "DM_RENDER_SCALE", "DM_DYNAMIC_RESOLUTION", "DM_WIDE_VIEW", "DM_PAD_THEME"]
+        let want = ["DM_FRAME_MODE", "DM_RENDER_SCALE", "DM_DYNAMIC_RESOLUTION", "DM_WIDE_VIEW", "DM_HDR", "DM_PAD_THEME"]   // DM_HDR: X4, nxnative main's HDR output (Ocarina of Time renders its own HDR grade)
         return want.compactMap { e in m.settings.first { $0.env == e } }
     }
     private func value(_ s: Setting) -> String {
