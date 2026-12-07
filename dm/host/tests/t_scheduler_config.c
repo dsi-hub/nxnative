@@ -18,6 +18,9 @@ static int test_nanosleep(const struct timespec *ts, struct timespec *rem) {
     return 0;
 }
 static int test_sched_yield(void) { tick += 500; return 0; }
+static long test_ab_phase = -1;   // the DM_AB phase the second back-off (DM_YIELD_BACKOFF_B) follows
+#define DM_TEST_AB_PHASE
+long mtl_ab_phase_now(void) { return test_ab_phase; }
 #define now_ns test_now_ns
 #define nanosleep test_nanosleep
 #define sched_yield test_sched_yield
@@ -169,6 +172,19 @@ int main(int argc, char **argv) {
     unsetenv("DM_YIELD_BACKOFF"); unsetenv("DM_YIELD_CLOCK");
     unsetenv("DM_SPIN"); unsetenv("DM_SPIN_POLL");
     if (!strcmp(argv[1], "backoff")) return test_backoff_validation();
+    if (!strcmp(argv[1], "ab")) {   // kid-with-sword-remake L10.2: DM_YIELD_BACKOFF_B in the odd DM_AB phases, the default in the even ones and without DM_AB
+        setenv("DM_YIELD_BACKOFF_B", "50:300", 1); yield_spin_init();
+        test_ab_phase = -1; assert(yield_backoff_ns(1000000, 0) == 0 && yield_backoff_ns(4000000, 0) == 250000);   // no DM_AB: 250:2000 only
+        test_ab_phase = 2; assert(yield_backoff_ns(1000000, 0) == 0 && yield_backoff_cap() == 250000);   // an even phase: the default
+        test_ab_phase = 3; assert(yield_backoff_ns(200000, 0) == 0);   // an odd phase: plain yields under 300 µs
+        assert(yield_backoff_ns(400000, 0) == 50000 && yield_backoff_ns(4000000, 0) == 50000 && yield_backoff_cap() == 50000);   // then at most 50 µs
+        long long c, st; dm_yield_backoff_phase(3, &c, &st); assert(c == 50 && st == 300);
+        dm_yield_backoff_phase(4, &c, &st); assert(c == 250 && st == 2000);
+        setenv("DM_YIELD_BACKOFF_B", "50x", 1); g_bo_cap_b = g_bo_start_b = -1; yield_spin_init();
+        assert(g_bo_cap_b < 0 && yield_backoff_ns(400000, 0) == 0);   // an invalid value: one back-off for the run
+        unsetenv("DM_YIELD_BACKOFF_B");
+        printf("PASS: yield back-off B in the odd DM_AB phases\n"); return 0;
+    }
 
     want_cap = 250000; want_short = 0; want_long = 250000; want_10s = 250000;
     want_sleep_10s = (struct timespec){0, 250000};

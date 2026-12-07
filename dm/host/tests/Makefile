@@ -482,6 +482,7 @@ $(B)/t_scheduler_config: t_scheduler_config.c t_condvar_stub.c ../hle_thread.c .
 .PHONY: scheduler-config scheduler-config-tsan
 scheduler-config: $(B)/t_scheduler_config
 	$(B)/t_scheduler_config default
+	$(B)/t_scheduler_config ab
 	$(B)/t_scheduler_config custom
 	$(B)/t_scheduler_config off
 	$(B)/t_scheduler_config empty

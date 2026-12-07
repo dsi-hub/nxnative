@@ -9346,6 +9346,7 @@ static int sw_mode(const char *name, int dflt) {
     return m;
 }
 static inline int sw_on(int m) { return sw_on_at(m, atomic_load_explicit(&g_ab_phase, memory_order_relaxed)); }
+long mtl_ab_phase_now(void) { return ab_len() ? atomic_load_explicit(&g_ab_phase, memory_order_relaxed) : -1; }   // the current DM_AB phase for the host's threads (hle_thread.c's yield back-off B), -1 without DM_AB
 // Each phase is reported once its frames' GPU times have arrived (8 frames late) as an [ab] line: the switches on in it, GPU time and whole frame time (p50 / p90 / mean over the phase
 // without its first quarter, while the GPU clock and the frame step settle), and attachment traffic and render passes per frame (the bandwidth ledger)
 enum { AB_MAXF = 4096 };
@@ -9357,6 +9358,7 @@ static void ab_frame(uint64_t f) {   // frame f begins (mtl_set_frame): the phas
     if (atomic_load(&g_ab_phase) != ph || f % (uint64_t)g_ab_len == 0) { g_ab_bw1[0] = g_bw_load; g_ab_bw1[1] = g_bw_store; g_ab_pass1 = g_stat_pass; g_ab_f1 = f; }
     atomic_store(&g_ab_phase, ph);
 }
+__attribute__((weak)) void dm_yield_backoff_phase(long ph, long long *cap_us, long long *start_us) { (void)ph; *cap_us = *start_us = 0; }   // hle_thread.c; graphics tests have no guest threads
 static void ab_report(long ph) {
     int n = g_ab_nf, skip = n / 4, m = n - skip; if (m < 10) return;
     float *g = malloc(sizeof(float) * (size_t)m), *fr = malloc(sizeof(float) * (size_t)m); double gs = 0, fs = 0;
@@ -9367,9 +9369,10 @@ static void ab_report(long ph) {
     for (int i = 0; i < g_sw_n && o < sizeof on; i++) if (g_sw_mode[i] >= 2 && sw_on_at(g_sw_mode[i], ph)) {
         const char *nm = g_sw_name[i]; if (!strncmp(nm, "DM_NVN_", 7)) nm += 7; else if (!strncmp(nm, "DM_", 3)) nm += 3;
         o += (size_t)snprintf(on + o, sizeof on - o, "%s%s", o ? "," : "", nm); }
-    MLOG("[ab] phase %ld %s: %d frames, GPU p50 %.2f / p90 %.2f / mean %.2f ms, frame p50 %.2f / p90 %.2f / mean %.2f ms; per frame: attachments load %.0f MB store %.0f MB, passes %.1f",
+    long long bo_cap = 0, bo_start = 0; dm_yield_backoff_phase(ph, &bo_cap, &bo_start);
+    MLOG("[ab] phase %ld %s: %d frames, GPU p50 %.2f / p90 %.2f / mean %.2f ms, frame p50 %.2f / p90 %.2f / mean %.2f ms; per frame: attachments load %.0f MB store %.0f MB, passes %.1f; yield back-off %lld:%lld µs",
          ph, o ? on : "base", m, g[m / 2], g[m * 9 / 10], gs / m, fr[m / 2], fr[m * 9 / 10], fs / m,
-         (g_ab_bw1[0] - g_ab_bw0[0]) / nf / 1048576.0, (g_ab_bw1[1] - g_ab_bw0[1]) / nf / 1048576.0, (g_ab_pass1 - g_ab_pass0) / nf);
+         (g_ab_bw1[0] - g_ab_bw0[0]) / nf / 1048576.0, (g_ab_bw1[1] - g_ab_bw0[1]) / nf / 1048576.0, (g_ab_pass1 - g_ab_pass0) / nf, bo_cap, bo_start);
     free(g); free(fr);
 }
 // Once per frame with that frame's GPU time and whole frame time (hle_nvn.c, 8 frames late); the phase is the one frame f ran in

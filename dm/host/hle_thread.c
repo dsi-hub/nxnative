@@ -1006,6 +1006,21 @@ static int svc_thread_impl(int num, uint64_t *regs);
 // DM_YIELD_BACKOFF=0 turns it off; DM_YIELD_BACKOFF=<cap µs>[:<start µs>] sets the cap and the run length after which it starts (default 250:2000)
 // Read once in svc_thread_main_init, before any other guest thread exists (defaults hold if never called).
 static int64_t g_bo_cap = 250000, g_bo_start = 2000000;
+// kid-with-sword-remake L10.2, measurement: a second back-off (DM_YIELD_BACKOFF_B=<cap µs>:<start µs>, e.g. 50:300) used in the odd phases of DM_AB=<frames> (nvn_mtl.m), so both
+// settings run in one session, scene and thermal state on a phone. Ocarina of Time's main thread yields 4,350-6,400 times a frame for 0.6-0.9 ms (L10.1 log), in runs under the
+// 2 ms start: hand-offs between its threads, which the default leaves as plain yields because sleeping there made Tears of the Kingdom's frames late (above). The shorter start with a
+// 50 µs cap bounds what a sleep can overrun the hand-off by. Each [ab] line names the back-off of its phase (dm_yield_backoff_phase), and with DM_AB at 300 a phase is one power line's
+// window (CPU energy, the share on performance cores). Off without DM_AB; DM_YIELD_BACKOFF_B unset keeps one back-off for the whole run
+static int64_t g_bo_cap_b = -1, g_bo_start_b = -1;
+long mtl_ab_phase_now(void);   // nvn_mtl.m (-1 without DM_AB); hle_thread.c's weak default below for hosts without graphics
+#ifndef DM_TEST_AB_PHASE
+__attribute__((weak)) long mtl_ab_phase_now(void) { return -1; }
+#endif
+static inline int bo_alt(void) { if (g_bo_cap_b < 0) return 0; long ph = mtl_ab_phase_now(); return ph >= 0 && (ph & 1); }
+void dm_yield_backoff_phase(long ph, long long *cap_us, long long *start_us) {   // the back-off phase ph of DM_AB uses (the [ab] lines)
+    int alt = g_bo_cap_b >= 0 && ph >= 0 && (ph & 1);
+    *cap_us = (alt ? g_bo_cap_b : g_bo_cap) / 1000; *start_us = (alt ? g_bo_start_b : g_bo_start) / 1000;
+}
 static int g_yield_clock = 2;   // DM_YIELD_CLOCK: 0 = clock waits are yields as any other, 1 = they back off from their start but sleep to no predicted end, 2 (the default) = both
 static int g_spin_on = 1;
 static uint64_t g_spin_poll_ns = 2000000;
@@ -1030,6 +1045,14 @@ static void yield_spin_init(void) {
         if (valid && !*end) { g_bo_cap = cap; g_bo_start = start; bo_custom = 1; }
         else LOG("DM_YIELD_BACKOFF: invalid value; using default 250:2000 microseconds");
     }
+    if ((e = getenv("DM_YIELD_BACKOFF_B")) && *e) {
+        int64_t cap, start = 2000000; const char *end;
+        int valid = backoff_us(e, &end, &cap);
+        if (valid && *end == ':') valid = backoff_us(end + 1, &end, &start);
+        if (valid && !*end) { g_bo_cap_b = cap; g_bo_start_b = start;
+            LOG("DM_YIELD_BACKOFF_B: odd DM_AB phases back off after %lld µs of repeated yields, sleeping at most %lld µs (even phases: %lld:%lld)", (long long)(start / 1000), (long long)(cap / 1000), (long long)(g_bo_start / 1000), (long long)(g_bo_cap / 1000)); }
+        else LOG("[RED] DM_YIELD_BACKOFF_B: invalid value (want <cap µs>:<start µs>); one back-off for the whole run");
+    }
     if (!g_bo_cap) LOG("DM_YIELD_BACKOFF=0: no back-off on repeated yields (plain sched_yield spin)");
     else if (bo_custom) LOG("DM_YIELD_BACKOFF: back off after %lld µs of repeated yields, sleeping at most %lld µs at a time", (long long)(g_bo_start / 1000), (long long)(g_bo_cap / 1000));
     e = getenv("DM_YIELD_CLOCK"); g_yield_clock = e && *e ? atoi(e) : 2;
@@ -1040,11 +1063,12 @@ static void yield_spin_init(void) {
     else if (p && *p) LOG("DM_SPIN_POLL: spin waits poll for %llu µs, then yield", (unsigned long long)(g_spin_poll_ns / 1000));
 }
 // The back-off's longest sleep (0: off)
-static uint64_t yield_backoff_cap(void) { return (uint64_t)g_bo_cap; }
+static uint64_t yield_backoff_cap(void) { return (uint64_t)(bo_alt() ? g_bo_cap_b : g_bo_cap); }
 static uint64_t yield_backoff_ns(uint64_t run_ns, int clock) {
-    if (!g_bo_cap || (!clock && run_ns < (uint64_t)g_bo_start)) return 0;
+    int alt = bo_alt(); int64_t cap = alt ? g_bo_cap_b : g_bo_cap, start = alt ? g_bo_start_b : g_bo_start;
+    if (!cap || (!clock && run_ns < (uint64_t)start)) return 0;
     uint64_t s = run_ns / 8; if (s < 10000) s = 10000;
-    return s < (uint64_t)g_bo_cap ? s : (uint64_t)g_bo_cap;
+    return s < (uint64_t)cap ? s : (uint64_t)cap;
 }
 static void sleep_precise(uint64_t dl);
 // One back-off sleep of bo ns, counted for the power line
