@@ -1026,18 +1026,27 @@ private struct LauncherView: View {
 
 // This phone's own starting values and the choices it cannot make (from kid-with-sword-remake's FF11 deviceSetup, HookLink VX1):
 // - under 10 GB of memory, Cool mode starts on (a phone with less memory is the one that heats and runs out first)
-// - on a GPU without Metal 4 MetalFX frame interpolation, as the game found it at its last start (nvn_mtl.m fg_on keeps dm.framegen.unsupported), the frame generation rows leave and the
-//   frame rate mode offers no frame generation. The launcher can't ask the GPU itself: a Metal device made here comes before MTL_HUD_ENABLED and kept the Performance HUD off (GitHub issue #840)
+// - on a GPU without Metal 4, as the game found it at its last start (nvn_fg.inc fg_on keeps dm.framegen.unsupported), the frame generation rows leave and the
+//   frame rate mode offers no frame generation; without MetalFX's frame interpolator (dm.framegen.no_metalfx) the warp engine makes the frames, and its engine and motion rows leave. The launcher can't ask the GPU itself: a Metal device made here comes before MTL_HUD_ENABLED and kept the Performance HUD off (GitHub issue #840)
 func deviceAdjusted(_ list: [Setting]) -> [Setting] {
     let gb = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
     let noFG = UserDefaults.standard.bool(forKey: "dm.framegen.unsupported")
-    if noFG { fputs("launcher: frame generation unavailable (the last start found no Metal 4 MetalFX frame interpolator)\n", stderr) }
+    let noMFX = !noFG && UserDefaults.standard.bool(forKey: "dm.framegen.no_metalfx")   // X5: frame generation by the warp engine alone (nvn_fg.inc fg_on)
+    if noFG { fputs("launcher: frame generation unavailable (the last start found no Metal 4 GPU)\n", stderr) }
+    if noMFX { fputs("launcher: frame generation by the warp engine (the last start found no MetalFX frame interpolator)\n", stderr) }
     var out: [Setting] = []
     for var s in list {
-        if noFG && ["DM_FRAMEGEN", "DM_FRAMEGEN_SCALE", "DM_FRAMEGEN_MV"].contains(s.env) { continue }
+        if noFG && ["DM_FRAMEGEN", "DM_FRAMEGEN_SCALE", "DM_FRAMEGEN_MV", "DM_FRAMEGEN_ENGINE"].contains(s.env) { continue }
+        if noMFX && ["DM_FRAMEGEN_MV", "DM_FRAMEGEN_ENGINE"].contains(s.env) { continue }
         if noFG && s.env == "DM_FRAME_MODE", let o = s.options {
             s.options = o.filter { !$0[1].localizedCaseInsensitiveContains("frame generation") }
             if !(s.options ?? []).contains(where: { $0[0] == s.def }) { s.def = s.options?.first?[0] ?? s.def }
+        }
+        // X5: under 10 GB the startup shader limit starts at 20,000 rows at most. An 8 GB iPhone 17 closed by itself when the first 3D scene loaded after the startup prewarm had
+        // taken the footprint to 4.4 GB (HookLink issue 11); the HookLink build's default for its GPU (30,000) is for the 12 GB phones of the same GPU
+        if gb < 10 && s.env == "DM_PSO_WARM_MAX", let d = Int(s.def), d == 0 || d > 20000, s.options?.contains(where: { $0[0] == "20000" }) == true {
+            s.def = "20000"; s.note += (s.note.isEmpty ? "" : " ") + "20000 by default on this iPhone (\(String(format: "%.0f", gb)) GB of memory)."
+            fputs(String(format: "launcher: this phone has %.1f GB of memory: startup shader limit 20000 by default\n", gb), stderr)
         }
         if gb < 10 && s.env == "DM_COOL" {
             s.def = s.onValue; s.note += (s.note.isEmpty ? "" : " ") + "On by default on this iPhone (\(String(format: "%.0f", gb)) GB of memory)."

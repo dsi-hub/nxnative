@@ -36,7 +36,7 @@ Offered with **30 fps**, for games drawn with NVN. The game draws 30 frames a se
 - **Cost:** some GPU time for each made frame (a few milliseconds), and more input delay than real 60 fps: each frame waits half a frame (about 17 ms) for the one made before it. Against plain 30 fps the delay can even be shorter, as the screen then updates every 17 ms instead of every 33. Fast motion can smear or wobble, mostly at the edges of moving things; the HUD can too when a lot moves behind it.
 - **When frames drop** (a hot phone, a busy scene), it pauses and shows the game's own frames until they come in time again, so the picture does not flicker between made and real frames.
 - **When to use it:** when 60 fps makes the phone hot or drops frames, and 30 looks too choppy. It needs iOS 26 or macOS 26; a device without MetalFX frame interpolation uses the Warp engine instead.
-- **Frame generation engine:** **MetalFX** (the default) is the one above, with HookLink's motion search and steady HUD. **Warp** is nxnative's own, plain Metal compute: try it if MetalFX's made frames look wrong in a game. Both pause in menus and while frames drop.
+- **Frame generation engine:** **MetalFX** (the default) is the one above, with HookLink's motion search and steady HUD. **Warp** is nxnative's own, plain Metal compute: try it if MetalFX's made frames look wrong in a game. Both pause in menus and while frames drop. On a device without MetalFX frame interpolation the launcher leaves the choice out: Warp makes the frames.
 - **On a Mac:** the same, on a 60 Hz screen or one that runs at a multiple of 60.
 
 ### Dynamic resolution
@@ -255,7 +255,7 @@ Built in the background while playing instead, the stand-ins took an iPhone 17 P
 
 ### Startup shader limit
 
-Caps how many shaders and pipelines from the prewarm lists are prepared before the first frame behind the **Preparing shaders** screen. Defaults to **No limit** (`0`). Even with **No limit**, live launches prepare your device's own list (`pso_user.tsv`) first, stop early under OS memory pressure or low iOS memory headroom, and promote skipped shaders built during play into your device's list for the next launch. Choosing a lower limit (such as `6000`) adds a fixed row cap on top of that guard. Any custom integer can also be set with `DM_PSO_WARM_MAX=<n>` in `env.txt`.
+Caps how many shaders and pipelines from the prewarm lists are prepared before the first frame behind the **Preparing shaders** screen. Defaults to **No limit** (`0`); HookLink's iPhone builds with the pipeline archive start at **30000** (**20000** on the iPhone 16 Pro, and on any iPhone with under 10 GB of memory), as a pipeline past the limit then comes from the archive at its first draw. Even with **No limit**, live launches prepare your device's own list (`pso_user.tsv`) first, stop early under OS memory pressure or low iOS memory headroom, and promote skipped shaders built during play into your device's list for the next launch. Choosing a lower limit (such as `6000`) adds a fixed row cap on top of that guard. Any custom integer can also be set with `DM_PSO_WARM_MAX=<n>` in `env.txt`.
 
 - **When to change it:** set a limit (for example `6000`) on tighter-memory devices when a large community prewarm list makes startup slow or pushes the app into out-of-memory crashes.
 - **Cost:** lowering the limit shortens startup and uses less upfront memory, at the cost of compiling skipped shaders while playing (stutters until your device's list grows).
@@ -397,7 +397,7 @@ A line like `DM_PRESENT_SNAP=0` in `Documents/env.txt` (in the Files app, under 
 | Frame buffering | `DM_PRESENT_SNAP` | `1`, `0` |
 | Metal 4 pipelines | `DM_PSO_MTL4` | `1`, `0` |
 | Pipeline prebuild | `DM_PSO_PREBUILD` | `1`, `0` |
-| Startup shader limit | `DM_PSO_WARM_MAX` | `0` no limit (default), or a positive row cap (launcher offers `3000` to `30000`) |
+| Startup shader limit | `DM_PSO_WARM_MAX` | `0` no limit (default; HookLink's iPhone builds with the archive `30000`, `20000` under 10 GB), or a positive row cap (launcher offers `3000` to `30000`) |
 | Encode thread | `DM_NVN_ENC_THREAD` | `1`, `0` |
 | Hold frames when late | `DM_FPS_HOLD` | `on`, `off` |
 | Performance HUD | `DM_METAL_HUD` | `1`, `0` |

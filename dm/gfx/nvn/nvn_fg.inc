@@ -23,6 +23,7 @@ static int fg_on(void) {
     // Kept for the launchers: at the next start they lock the frame generation rows off on a GPU with no engine. The iOS launcher can't ask the GPU itself: a Metal device made
     // there comes before the Performance HUD's MTL_HUD_ENABLED and the HUD stays off (kid-with-sword-remake FF11; GitHub issue #840)
     [[NSUserDefaults standardUserDefaults] setBool:!warp forKey:@"dm.framegen.unsupported"];
+    [[NSUserDefaults standardUserDefaults] setBool:warp && !mfx forKey:@"dm.framegen.no_metalfx"];   // the iOS launcher then leaves out the engine choice and the motion search (warp only)
     if (v && !warp) {
         MLOG("[RED] frame generation (DM_FRAMEGEN): this GPU lacks Metal 4; frames are shown as the game draws them");
         v = 0;
