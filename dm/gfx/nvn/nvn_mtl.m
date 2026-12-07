@@ -16975,7 +16975,9 @@ static id<MTLRenderPipelineState> pso_pend_take(const pso_key *k) {
     pthread_mutex_lock(&g_pp_mu);
     int at = pso_pend_find(k); id<MTLRenderPipelineState> ps = nil;
     if (at >= 0 && !g_pp[at].done && !g_pp[at].run && g_pp[at].d) {
-        MTLRenderPipelineDescriptor *d = g_pp[at].d; int off = g_pp[at].off; g_pp[at].d = nil; g_pp[at].used = 0; g_pp_stolen++;
+        // The slot is let go with its key (pso_pend_free): with only used cleared, the key index (g_pp_idx) still named the slot, so a later take of that key found it
+        // not done, not running and with no descriptor, and waited for good (t_pso_depth_stencil hung), and a key admitted into the slot later was found under the old key too
+        MTLRenderPipelineDescriptor *d = g_pp[at].d; int off = g_pp[at].off; g_pp[at].d = nil; pso_pend_free(at); g_pp_stolen++;
         pthread_mutex_unlock(&g_pp_mu);
         NSError *e = nil; return pso_build(d, off, &e);
     }
