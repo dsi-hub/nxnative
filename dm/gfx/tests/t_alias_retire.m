@@ -21,7 +21,10 @@ static int in_table(id<MTLTexture> t) { pthread_mutex_lock(&g_smu); int r = own_
 
 int main(int argc, char **argv) { @autoreleasepool {
     int off = argc > 1 && !strcmp(argv[1], "off");
-    setenv("DM_NVN_WS_MB", "1", 1);   // any residency set is past 85 % of it
+    setenv("DM_NVN_WS_MB", "1", 1);
+    // retire from 10 % of that down to 5 %: these two 256x256 targets and the rest of the residency set (about 0.75 MB) are past it. X5's main merge no longer keeps a 4 MB
+    // shared buffer resident from the start, which put any residency set here past the default 85 %
+    setenv("DM_NVN_ALIAS_HI", "10", 1); setenv("DM_NVN_ALIAS_LO", "5", 1);
     if (off) setenv("DM_NVN_ALIAS_RETIRE", "0", 1);
     setenv("DM_NVN_POOL_HEAP", "0", 1);   // a pool heap, if the build has one, would hold these textures' memory whatever the retirement does
     mtl_init();

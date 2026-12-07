@@ -239,7 +239,8 @@ int main(void) { @autoreleasepool {
 
     nlines = census_capture("t_breakdowns", ^{ res_top("t_breakdowns"); mem_census("t_breakdowns"); });
     unsigned long long rt_objs = 0, rt_tot_mb = 0, rt_ws = 0, rt_gpu = 0, rt_tex_n = 0, rt_tex_mb = 0;
-    int parsed_rt = sscanf(g_restop_line, "%llu objects, %llu MB (Metal's recommended working set %llu MB, GPU allocated %llu MB): textures %llu, %llu MB;",
+    // HookLink: res_top names the working set its retirement uses (ws_bytes: DM_NVN_WS_MB or Metal's recommended size), not Metal's alone
+    int parsed_rt = sscanf(g_restop_line, "%llu objects, %llu MB (working set %llu MB, GPU allocated %llu MB): textures %llu, %llu MB;",
                            &rt_objs, &rt_tot_mb, &rt_ws, &rt_gpu, &rt_tex_n, &rt_tex_mb);
     CHECK(parsed_rt == 6 && rt_tex_mb < 16, "res_top does not double-count buffer-backed linear textures at the pool buffer's size");
     unsigned long long c_n0 = 0, c_b0 = 0, c_n1 = 0, c_b1 = 0, c_n2 = 0, c_b2 = 0, c_n3 = 0, c_b3 = 0, c_nb = 0, c_bb = 0, c_dr = 0, c_dret = 0, d_addr = 0, d_tex = 0, d_mb = 0, d_naive = 0;
