@@ -629,6 +629,8 @@ def pack(a):
     if nso_syms.audio_input_capable(mods + [module for program in programs for module in program[4]]):
         info['NSMicrophoneUsageDescription'] = f'{a.name} uses the microphone for in-game audio input.'
     if commit: info['DMCommit'] = commit
+    version = os.environ.get('DM_LAUNCHER_VERSION', '').strip()   # DMVersion (kid-with-sword-remake L10.4): the release the launcher shows under its title (HookLink.app passes it, X5)
+    if version: info['DMVersion'] = version
     if msl_name.startswith('b-'): info['DMChain'] = msl_name[2:]   # the library chain the app carries (a Vulkan or GL game's vk / gl has none)
     (c / 'Info.plist').write_bytes(plistlib.dumps(info))
     (c / 'PkgInfo').write_text('APPL????')

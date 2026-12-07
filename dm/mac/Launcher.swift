@@ -415,10 +415,12 @@ struct HookLinkMacLauncher: View {
         default: return v == s.onValue ? "On" : "Off"
         }
     }
+    // The release and engine build (kid-with-sword-remake L10.4): DMVersion, which pack_app.py stamps from DM_LAUNCHER_VERSION (HookLink.app passes its release, X5), and the
+    // first 7 of DMCommit (* with uncommitted changes)
     private var version: String {
-        let v = info("CFBundleShortVersionString") ?? "1.0"
-        if let hl = info("HookLinkVersion"), !hl.isEmpty { return "HookLink \(hl) · \(v)" }
-        return "Version \(v)"
+        let c = info("DMCommit").flatMap { $0.isEmpty ? nil : String($0.prefix(7)) + ($0.hasSuffix("+dirty") ? "*" : "") }
+        if let hl = info("DMVersion"), !hl.isEmpty { return "HookLink \(hl)" + (c.map { " · \($0)" } ?? "") }
+        return c.map { "Build \($0)" } ?? "Version \(info("CFBundleShortVersionString") ?? "1.0")"
     }
     var body: some View {
         VStack(spacing: 0) {

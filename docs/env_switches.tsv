@@ -148,6 +148,7 @@ DM_LANG	player	Game language as a language code (default `en-US`; the iOS app se
 DM_LAN_PEERS	player	Comma, semicolon or space separated IPv4 addresses of other players on this Wi-Fi or Ethernet. The launchers save this as `launcher.DM_LAN_PEERS`. Ignored unless `DM_NETWORK=lan`. Addresses outside the local subnet are ignored
 DM_LAUNCHER	switch	`0` skips the iOS settings screen or the Mac settings window and starts the game at once, with the saved choices (on the Mac also `--no-launcher`)
 DM_LAUNCHER_BG	path	`=<file.jpg>`: the build (build_ipa.sh) packs this picture as the iOS launcher's default background, dm/launcher_background.jpg; HookLink.app passes its Resources/presets/launcher_background.jpg. Without it the launcher draws a sky; players add their own photos either way (LauncherBackground.swift)
+DM_LAUNCHER_VERSION	switch	build_ipa.sh / pack_app.py: the version the launcher shows under its title and the log's build line names (`DMVersion` in Info.plist; kid-with-sword-remake L10.4); HookLink.app passes its release (`X5`); unset: none
 DM_LAUNCH_PARAM	path	File whose bytes `oe::TryPopLaunchParameter` returns once; `oe::ExecuteProgram` sets it for the program it starts; a relaunch removes it
 DM_LINK_VTICK	switch	`0` keeps the system's display-link rate on 144 or 165 Hz Mac screens; by default the link counts only the refreshes nearest a steady 1/60 s clock
 DM_LOADHASH	diagnostic	`=1` logs an address-independent SHA-256 per module after loading

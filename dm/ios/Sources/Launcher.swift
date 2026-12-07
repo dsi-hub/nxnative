@@ -316,7 +316,13 @@ private struct LauncherView: View {
     @State private var cheatsOn: Set<String> = Set((UserDefaults.standard.string(forKey: "hooklink.cheats") ?? "").split(separator: "\n").map(String.init))
 
     private var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
-    private var version: String { (info("HookLinkVersion") as? String) ?? "X4" }   // no build sets HookLinkVersion: this is the version shown (HookLink X4, the VX4 line); raise it with each HookLink release
+    // The release and engine build this app is (kid-with-sword-remake L10.4, as HookLink X5 shows it): DMVersion, which build_ipa.sh stamps from DM_LAUNCHER_VERSION (HookLink.app
+    // passes its release), and the first 7 of DMCommit (* with uncommitted changes); a build without DMVersion shows the release this launcher came with. Raise it with each release
+    private var version: String {
+        let v = (info("DMVersion") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "X5"
+        guard let c = (info("DMCommit") as? String), !c.isEmpty else { return v }
+        return v + " · " + String(c.prefix(7)) + (c.hasSuffix("+dirty") ? "*" : "")
+    }
     private var playRows: [Setting] {
         let want = ["DM_FRAME_MODE", "DM_RENDER_SCALE", "DM_DYNAMIC_RESOLUTION", "DM_WIDE_VIEW", "DM_HDR", "DM_PAD_THEME"]   // DM_HDR: X4, nxnative main's HDR output (Ocarina of Time renders its own HDR grade)
         return want.compactMap { e in m.settings.first { $0.env == e } }

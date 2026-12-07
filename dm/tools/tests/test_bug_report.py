@@ -196,6 +196,12 @@ class BugReport(unittest.TestCase):
         self.assertIn(f'## nxnative commit\n111122223333 (logged by logs/mac-app/{TID}.prev.log)', report)
         self.assertIn(f'## Shader chain version\n444455556666 (logged by logs/mac-app/{TID}.prev.log)', report)
 
+    def test_build_line_with_version(self):
+        # kid-with-sword-remake L10.4: the host logs the release (DMVersion) before the commit when the app was stamped with one; the commit and chain still parse
+        m = br.BUILD_LINE.search(f'[dm] build: version L10.4, commit 2f1e4cce44bb+dirty, shader chain e2de2a014976, profile {TID}\n')
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1, 2), ('2f1e4cce44bb+dirty', 'e2de2a014976'))
+
     def test_ios_log_provenance_does_not_use_mac_sources(self):
         (self.home / f'Library/Logs/nxnative/{TID}.log').write_text(f'[dm] build: commit mac111111111, shader chain aaaaaaaaaaaa, profile {TID}\n')
         self.nsp_app('Fake Game.app')

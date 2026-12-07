@@ -353,12 +353,14 @@ class BuildStampTests(unittest.TestCase):
             (work / 'Gen').mkdir(parents=True)
             plist = work / 'Gen/Info.plist'
 
-            def run_stamp(initial, msldir='b-fixture123456', metal_capture=None):
+            def run_stamp(initial, msldir='b-fixture123456', metal_capture=None, version=None):
                 plist.write_bytes(plistlib.dumps(initial))
                 env = {k: v for k, v in os.environ.items() if not k.startswith('DM_')}
                 env.update(DM=str(dm), MSLDIR=msldir)
                 if metal_capture is not None:
                     env['DM_METAL_CAPTURE'] = metal_capture
+                if version is not None:
+                    env['DM_LAUNCHER_VERSION'] = version
                 return subprocess.run(['/bin/bash', '-c', preamble + stamp], cwd=work, env=env, capture_output=True, text=True)
 
             cases = [
@@ -377,6 +379,12 @@ class BuildStampTests(unittest.TestCase):
                     self.assertEqual(stamped['DMChain'], 'fixture123456')
                     self.assertIsInstance(stamped['DMChain'], str)
                     self.assertIs(stamped['MetalCaptureEnabled'], True)
+                    self.assertNotIn('DMVersion', stamped)   # no DM_LAUNCHER_VERSION: no version
+
+            # DMVersion (kid-with-sword-remake L10.4; in HookLink only from DM_LAUNCHER_VERSION, the release HookLink.app passes, such as X5): a release tag alone names none
+            subprocess.run(['git', 'tag', 'l1.2'], cwd=repo, check=True, capture_output=True)
+            self.assertEqual(run_stamp({}).returncode, 0); self.assertNotIn('DMVersion', plistlib.loads(plist.read_bytes()))
+            self.assertEqual(run_stamp({}, version='X5').returncode, 0); self.assertEqual(plistlib.loads(plist.read_bytes())['DMVersion'], 'X5')
 
             # Dirty tracked checkout appends +dirty; non-NVN shaders and unset DM_METAL_CAPTURE leave those keys untouched.
             tracked.write_text('dirty\n')
