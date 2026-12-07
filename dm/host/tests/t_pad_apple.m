@@ -1,4 +1,5 @@
-// Face buttons and player lights of the shared GameController adapter (pad_apple.h) with fake pads: by position on most pads, by label on a Nintendo pad; no physical controller is needed.
+// Face buttons and player lights of the shared GameController adapter (pad_apple.h) with fake pads: by position on most pads (by letter with DM_PAD_LETTERS), by label
+// on a Nintendo pad; no physical controller is needed.
 #import "../pad_apple.h"
 #include <assert.h>
 #include <stdio.h>
@@ -34,6 +35,7 @@ static uint64_t face(NSString *category, char pressed) {
 }
 
 int main(void) { @autoreleasepool {
+    unsetenv("DM_PAD_LETTERS"); dm_pad_letters_reset();
     for (NSString *k in @[@"Xbox One", @"DualSense", @"HID"]) {   // by position: buttonA bottom (B), buttonB right (A), buttonX left (Y), buttonY top (X)
         assert(face(k, 'A') == DM_BTN_B); assert(face(k, 'B') == DM_BTN_A); assert(face(k, 'X') == DM_BTN_Y); assert(face(k, 'Y') == DM_BTN_X);
     }
@@ -48,6 +50,16 @@ int main(void) { @autoreleasepool {
     for (NSString *k in @[@"Switch Pro Controller", @"Nintendo Switch Joy-Con (L/R)", @"Nintendo Switch Joy-Con (R)"]) {
         assert(face_ab(k, 'A', 1) == DM_BTN_B); assert(face_ab(k, 'B', 1) == DM_BTN_A); assert(face_ab(k, 'X', 1) == DM_BTN_X); assert(face_ab(k, 'Y', 1) == DM_BTN_Y);
     }
+    setenv("DM_PAD_LETTERS", "1", 1); dm_pad_letters_reset();   // by letter: GameController's names, an Xbox pad's; a Nintendo pad's are the Switch's already
+    for (NSString *k in @[@"Xbox One", @"DualSense", @"HID", @"Switch Pro Controller", @"Nintendo Switch Joy-Con (L/R)"]) {
+        assert(face(k, 'A') == DM_BTN_A); assert(face(k, 'B') == DM_BTN_B); assert(face(k, 'X') == DM_BTN_X); assert(face(k, 'Y') == DM_BTN_Y);
+    }
+    setenv("DM_PAD_LETTERS", "0", 1); dm_pad_letters_reset();   // 0: back to position; Nintendo stays by label
+    assert(face(@"Xbox One", 'A') == DM_BTN_B && face(@"Switch Pro Controller", 'A') == DM_BTN_A);
+    setenv("DM_PAD_LETTERS", "1", 1); dm_pad_letters_reset();   // HookLink: DM_PAD_AB=xbox with DM_PAD_LETTERS: other pads by letter, a Nintendo pad's A at the bottom
+    assert(face_ab(@"Xbox One", 'A', 1) == DM_BTN_A && face_ab(@"Xbox One", 'B', 1) == DM_BTN_B && face_ab(@"Xbox One", 'X', 1) == DM_BTN_X && face_ab(@"Xbox One", 'Y', 1) == DM_BTN_Y);
+    assert(face_ab(@"Switch Pro Controller", 'A', 1) == DM_BTN_B && face_ab(@"Switch Pro Controller", 'B', 1) == DM_BTN_A && face_ab(@"Switch Pro Controller", 'X', 1) == DM_BTN_X);
+    unsetenv("DM_PAD_LETTERS"); dm_pad_letters_reset();
     TestPad *g = [TestPad new];   // nothing pressed, buttons nil: none
     assert(dm_pad_face((GCExtendedGamepad *)(id)g) == 0);
     // Player lights: nil is a no-op, players 1-4 light their own, 5-8 and a free controller clear the index
