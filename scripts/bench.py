@@ -225,7 +225,7 @@ def run_one(a, gid, build, var, route, out, lock):
     s = {**summary(*frames(tsv_path, route['from'], route['from'] + route['secs']), route['secs'], budget),
          **submit_metrics(tsv_path, route['from'], route['from'] + route['secs'])} if tsv_path.is_file() else {'frames': 0}
     log_text = (out / 'log.txt').read_text(errors='replace')
-    m = re.findall(r'frame step: game time [\d.]+ s in [\d.]+ s \(([\d.]+) of real time\)', log_text)
+    m = re.findall(r'frame step: game time [\d.]+ s in [\d.]+ s \(([\d.]+) of real time[^)]*\)', log_text)   # (HookLink: ", the frame time floor counted" may follow)
     if m: s['game_speed'] = float(m[-1])
     s['red_lines'] = sum(1 for ln in log_text.splitlines() if '[RED]' in ln)
     if host_exit is not None: s['host_exit'] = host_exit   # exited before the run ended (crash, signal or early exit 0): kept in results.json, excluded from medians
