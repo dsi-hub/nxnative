@@ -25,6 +25,12 @@ int main(void) {
           nvn_aniso_env("2") == 2 && nvn_aniso_env("8") == 8 && nvn_aniso_env("16") == 16 &&
           nvn_aniso_env("17") == 0 && nvn_aniso_env("8x") == 0 && nvn_aniso_env("x") == 0,
           "the switch takes exact integers 2 to 16, anything else is off");
+    CHECK(nvn_aniso_cap(16, 4) == 4 && nvn_aniso_cap(4, 4) == 4 && nvn_aniso_cap(2, 4) == 2 && nvn_aniso_cap(8, 1) == 1, "the ceiling lowers higher values only");
+    CHECK(nvn_aniso_cap(16, 0) == 16, "no ceiling: the value stays");
+    CHECK(nvn_aniso_cap(nvn_aniso_floor(5, 1, 0, 0, 0, 16, 1, 8), 4) == 4, "a ceiling under the floor wins");
+    CHECK(nvn_aniso_cap_env(NULL) == 0 && nvn_aniso_cap_env("") == 0 && nvn_aniso_cap_env("0") == 0 && nvn_aniso_cap_env("1") == 1 &&
+          nvn_aniso_cap_env("4") == 4 && nvn_aniso_cap_env("16") == 16 && nvn_aniso_cap_env("17") == 0 && nvn_aniso_cap_env("4x") == 0,
+          "DM_NVN_ANISO_MAX takes exact integers 1 to 16, anything else is off");
     printf("aniso: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }

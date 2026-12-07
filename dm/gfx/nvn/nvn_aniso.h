@@ -21,6 +21,18 @@ static inline float nvn_aniso_floor(int minf, int magf, int cmp_mode, int reduct
 
 // Whether a raised sampler keeps its floor for the texture view it reads: only with more than one mip level. levels 0 = unknown (no texture), the floor stays
 static inline int nvn_aniso_tex(unsigned levels) { return levels != 1; }
+// DM_NVN_ANISO_MAX=<1..16>: a ceiling on every sampler's anisotropy, the game's own value included (default off). Fewer anisotropic taps read less texture memory
+// in fragment-heavy passes, at the cost of sharpness on surfaces seen at a steep angle; 1 filters without anisotropy. Lowering it changes no sampler's other results.
+static inline float nvn_aniso_cap(float aniso, int cap) {
+    return cap >= 1 && aniso > (float)cap ? (float)cap : aniso;
+}
+static inline int nvn_aniso_cap_env(const char *e) {   // 0 (off) unless an exact integer in 1..16
+    if (!e || !*e) return 0;
+    char *end = NULL;
+    long v = strtol(e, &end, 10);
+    if (!end || *end != '\0' || v < 1 || v > 16) return 0;
+    return (int)v;
+}
 
 // The switch's value: 0 (off) unless it is an exact integer in 2..16; read once
 static inline int nvn_aniso_env(const char *e) {

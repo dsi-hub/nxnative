@@ -202,6 +202,42 @@ int main(void) { @autoreleasepool {
         CHECK(tbig && tbig.heap && tbig.heap.size >= nb.size && tbig.heap.size <= nb.size + RH_SLACK + 65536, "a large target's new heap is at most RH_SLACK larger than it");
         tbig = nil; mtl_tex_release(&big); mtl_alias_drop_pool(&pool); settle();
     }
+    {   // the [rtnew] census (rtn_note): counts, keys made before, pools, offsets and sizes, and a new window after 300 frames
+        memset(&g_rtn, 0, sizeof g_rtn); memset(g_rtn_seen, 0, sizeof g_rtn_seen); g_rtn_seen_n = 0;
+        tex_t a = target(&pool, 95030, 0, 256, 128), b = target(&pool, 95031, 1 << 20, 256, 128);
+        id<MTLTexture> m = [g_dev newTextureWithDescriptor:tex_desc(&a, 0)];
+        atomic_store(&g_cur_frame, 1000);
+        rtn_time tm = {.desc = 1000, .make = 2000, .res = 300, .fill = 4000, .pub = 50, .all = 7350, .from_rh = 1, .fill_k = 3};
+        rtn_note(&a, m, tm); rtn_note(&b, m, tm); rtn_note(&a, m, tm);
+        CHECK(g_rtn.n == 3 && g_rtn.again == 1, "rtnew: three made, one a key made before");
+        CHECK(g_rtn.npool == 1 && g_rtn.p[0].n == 3 && g_rtn.p[0].lo == 0 && g_rtn.p[0].hi == (1 << 20), "rtnew: one pool, the offsets' range");
+        CHECK(g_rtn.noff == 2 && g_rtn.nsize == 1 && g_rtn.s[0].n == 3, "rtnew: two offsets, one size");
+        CHECK(g_rtn.ns_all == 3 * 7350 && g_rtn.ns_fill == 3 * 4000 && g_rtn.from_rh == 3 && g_rtn.fill_k[3] == 3, "rtnew: the parts' times, recycled heaps and fills add up");
+        atomic_store(&g_cur_frame, 1300); rtn_note(&b, m, tm);
+        CHECK(g_rtn.n == 0 && g_rtn.frame0 == 1300, "rtnew: after 300 frames the window starts again");
+        rtn_note(&b, m, tm);
+        CHECK(g_rtn.n == 1 && g_rtn.again == 1, "rtnew: a key from the window before still counts as made before");
+        m = nil; memset(&g_rtn, 0, sizeof g_rtn);
+    }
+    {   // L9.7: a new target made while a pass opens waits for that pass's clear (tex_zero_fill_rt); one no attachment takes is zeroed by the copy at zp_close
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:64 height:32 mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView; d.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> a = [g_dev newTextureWithDescriptor:d], b = [g_dev newTextureWithDescriptor:d];
+        d.mipmapLevelCount = 2; id<MTLTexture> mips = [g_dev newTextureWithDescriptor:d];
+        uint64_t copied = g_zp_copied;
+        g_zp_open = 1; g_zp_n = 0;
+        tex_zero_fill_rt(a); tex_zero_fill_rt(b);
+        CHECK(g_zp_n == 2, "zero by clear: two new single-level targets wait for their pass");
+        CHECK(zp_eligible(a) && !zp_eligible(mips), "zero by clear: a target with mip levels is zeroed by the copy");
+        id<MTLTexture> v = [a newTextureViewWithPixelFormat:MTLPixelFormatRGBA16Float];
+        CHECK(zp_take(v) == a && g_zp_n == 1, "zero by clear: an attachment through a view takes its texture's zeros");
+        CHECK(zp_take(a) == nil, "zero by clear: taken once");
+        zp_close();
+        CHECK(!g_zp_open && g_zp_n == 0 && g_zp_copied == copied + 1, "zero by clear: the one no attachment took is zeroed by the copy");
+        tex_zero_fill_rt(a);
+        CHECK(g_zp_n == 0, "zero by clear: outside a pass's opening the copy runs at once");
+        a = b = mips = v = nil;
+    }
     mtl_sub_commit(); mtl_drain(); free(mem);
     printf("t_rt_recycle: %d checks, %d failed\n", checks, failed); return failed != 0;
 } }

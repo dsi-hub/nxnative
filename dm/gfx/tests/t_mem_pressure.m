@@ -26,6 +26,11 @@ int main(void) { @autoreleasepool {
     CHECK(mem_hot_next(0, 5500, -1, (mem_hot_cfg){4600, 3000}), "the Mac (room unknown): the footprint decides");
     CHECK(!mem_hot_next(0, 4000, -1, c), "the Mac under the footprint threshold: off");
     CHECK(!mem_hot_next(0, 9000, 100, (mem_hot_cfg){0, 3000}), "DM_NVN_MEM_HIGH_MB=0: never on");
+    mem_hot_cfg io = {4600, 3000, 1200, 1};   // iOS with DM_NVN_MEM_HIGH_MB unset: the room alone decides
+    CHECK(mem_level_next(MEM_NORMAL, 4635, 3556, MEM_NORMAL, io) == MEM_NORMAL, "iOS, room only: a 4.6 GB footprint with 3.5 GB of room stays normal");
+    CHECK(mem_level_next(MEM_NORMAL, 3000, 2999, MEM_NORMAL, io) == MEM_HIGH, "iOS, room only: room under its threshold: high");
+    CHECK(mem_level_next(MEM_HIGH, 9000, 3301, MEM_NORMAL, io) == MEM_NORMAL, "iOS, room only: room 300 MB back over: normal whatever the footprint");
+    CHECK(mem_level_next(MEM_NORMAL, 9000, -1, MEM_NORMAL, io) == MEM_HIGH, "room only, but the room unknown: the footprint decides");
     mem_hot_cfg k = {4600, 3000, 1200};
     CHECK(mem_level_next(MEM_NORMAL, 3000, 5000, MEM_NORMAL, k) == MEM_NORMAL, "levels: plenty of room, no report: normal");
     CHECK(mem_level_next(MEM_NORMAL, 3000, 1199, MEM_NORMAL, k) == MEM_CRIT, "levels: room under the critical threshold: critical");
