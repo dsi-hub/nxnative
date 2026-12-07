@@ -115,10 +115,36 @@ int main(void) { @autoreleasepool {
       printf("  depth: %d/32 at 0.5 inside the scissor, %d/32 zero outside\n", in, out);
       check(in == 32 && out == 32, "a new depth target reads zero outside its scissored clear"); }
 
+    // 4. (L10.1) A new target in GPU-only memory made outside a pass's opening (a copy into part of it): its zeros come from a clear pass in the frame's command buffer
+    static uint8_t gpu_bytes[2 * 16384] __attribute__((aligned(16384)));
+    NVNmemoryPool gpu_pool;
+    { NVNmemoryPoolBuilder pb; P(nvnMemoryPoolBuilderSetDefaults)(&pb); P(nvnMemoryPoolBuilderSetDevice)(&pb, &device);
+      P(nvnMemoryPoolBuilderSetFlags)(&pb, NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED);
+      P(nvnMemoryPoolBuilderSetStorage)(&pb, gpu_bytes, sizeof gpu_bytes); require(P(nvnMemoryPoolInitialize)(&gpu_pool, &pb), "GPU-only pool"); }
+    NVNtexture src, dst;
+    { NVNtextureBuilder tb; P(nvnTextureBuilderSetDefaults)(&tb); P(nvnTextureBuilderSetDevice)(&tb, &device); P(nvnTextureBuilderSetSize2D)(&tb, 8, 8); P(nvnTextureBuilderSetFormat)(&tb, NVN_FORMAT_RGBA8);
+      P(nvnTextureBuilderSetStorage)(&tb, &texture_pool, 3 * 16384); require(P(nvnTextureInitialize)(&src, &tb), "copy source");
+      P(nvnTextureBuilderSetFlags)(&tb, NVN_TEXTURE_FLAGS_COMPRESSIBLE);
+      P(nvnTextureBuilderSetStorage)(&tb, &gpu_pool, 0); require(P(nvnTextureInitialize)(&dst, &tb), "GPU-only target"); }
+    const NVNtexture *st[] = {&src};
+    begin();
+    P(nvnCommandBufferSetRenderTargets)(&command, 1, st, NULL, NULL, NULL);
+    P(nvnCommandBufferClearColor)(&command, 0, green, 15);
+    NVNcopyRegion sr = {0, 0, 0, 4, 4, 1}, dr = {0, 0, 0, 4, 4, 1};
+    P(nvnCommandBufferCopyTextureToTexture)(&command, &src, NULL, &sr, &dst, NULL, &dr, 0);
+    submit(&queues[0]);
+    { NVNcopyRegion r = {0, 0, 0, 8, 8, 1}; uint8_t px[8 * 8 * 4]; memset(px, 0xee, sizeof px); P(nvnTextureReadTexels)(&dst, NULL, &r, px);
+      int in = 0, out = 0, nout = 0; static const uint8_t zero[4] = {0, 0, 0, 0};
+      for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { const uint8_t *q = px + (y * 8 + x) * 4; if (x < 4 && y < 4) in += !memcmp(q, green_pixel, 4); else { nout++; out += !memcmp(q, zero, 4); } }
+      printf("  GPU-only: %d/16 copied, %d/%d zero outside\n", in, out, nout);
+      check(in == 16 && out == nout, "a new GPU-only target written in part by a copy reads zero elsewhere"); }
+    if (zm_on()) check(g_zm_main > 0, "its zeros were cleared in the frame's command buffer");
+    P(nvnTextureFinalize)(&src); P(nvnTextureFinalize)(&dst);
+
     P(nvnQueueFinalize)(&queues[0]);
     P(nvnTextureFinalize)(&part); P(nvnTextureFinalize)(&whole); P(nvnTextureFinalize)(&depth);
     P(nvnCommandBufferFinalize)(&command);
-    P(nvnMemoryPoolFinalize)(&texture_pool); P(nvnMemoryPoolFinalize)(&command_pool);
+    P(nvnMemoryPoolFinalize)(&gpu_pool); P(nvnMemoryPoolFinalize)(&texture_pool); P(nvnMemoryPoolFinalize)(&command_pool);
     printf("zero by clear (%s): %d checks, %d failed\n", by_clear ? "the pass's clear" : "the copy", checks, failures);
     return failures != 0;
 } }

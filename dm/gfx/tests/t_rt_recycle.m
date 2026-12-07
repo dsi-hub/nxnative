@@ -226,7 +226,7 @@ int main(void) { @autoreleasepool {
         d.mipmapLevelCount = 2; id<MTLTexture> mips = [g_dev newTextureWithDescriptor:d];
         uint64_t copied = g_zp_copied;
         g_zp_open = 1; g_zp_n = 0;
-        tex_zero_fill_rt(a); tex_zero_fill_rt(b);
+        tex_zero_fill_rt(NULL, a); tex_zero_fill_rt(NULL, b);
         CHECK(g_zp_n == 2, "zero by clear: two new single-level targets wait for their pass");
         CHECK(zp_eligible(a) && !zp_eligible(mips), "zero by clear: a target with mip levels is zeroed by the copy");
         id<MTLTexture> v = [a newTextureViewWithPixelFormat:MTLPixelFormatRGBA16Float];
@@ -234,7 +234,7 @@ int main(void) { @autoreleasepool {
         CHECK(zp_take(a) == nil, "zero by clear: taken once");
         zp_close();
         CHECK(!g_zp_open && g_zp_n == 0 && g_zp_copied == copied + 1, "zero by clear: the one no attachment took is zeroed by the copy");
-        tex_zero_fill_rt(a);
+        tex_zero_fill_rt(NULL, a);
         CHECK(g_zp_n == 0, "zero by clear: outside a pass's opening the copy runs at once");
         a = b = mips = v = nil;
     }

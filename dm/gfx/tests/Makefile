@@ -541,6 +541,7 @@ check_t_zero_by_clear: t_zero_by_clear
 	DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_zero_by_clear
 	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_zero_by_clear
 	DM_NVN_ZERO_BY_CLEAR=0 MTL_DEBUG_LAYER=1 ./t_zero_by_clear
+	DM_NVN_ZERO_MAIN=0 MTL_DEBUG_LAYER=1 ./t_zero_by_clear
 t_rt_lifetime: t_rt_lifetime.m $(MTL_T_DEP)
 	clang $(CFLAGS) -fobjc-arc -o $@ t_rt_lifetime.m $(filter-out ../nvn/hle_nvn.c,$(MTL_T_SRC)) $(FW)
 .PHONY: check_t_rt_lifetime

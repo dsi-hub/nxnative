@@ -6920,29 +6920,63 @@ static uint64_t g_tex_zeroed;
 // Ocarina of Time made 2,300-3,800 a window in one area (about 4.5 ms a frame on the submit thread). One level, one layer, 2D or 2D multisample render targets only; a texture the pass
 // does not attach is zeroed by the copy before the pass opens, as before. DM_NVN_ZERO_BY_CLEAR=0 keeps the copy
 enum { ZP_MAX = 16 };
-static int g_zp_open; static unsigned g_zp_n; static __unsafe_unretained id<MTLTexture> g_zp[ZP_MAX];   // retained by their owners (the sharing table) while the pass opens
+static int g_zp_open; static unsigned g_zp_n; static __unsafe_unretained id<MTLTexture> g_zp[ZP_MAX]; static uint8_t g_zp_gpu[ZP_MAX];   // retained by their owners (the sharing table) while the pass opens; g_zp_gpu: in GPU-only memory (tex_zero_main)
 static uint64_t g_zp_cleared, g_zp_copied, g_zp_game;   // zeroed by the pass's clear / by the copy after all / unneeded: the game cleared it
 static int zp_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_ZERO_BY_CLEAR"); v = !(e && !strcmp(e, "0")); if (!v) MLOG("DM_NVN_ZERO_BY_CLEAR=0: new render targets are zeroed by a copy"); } return v; }
 static int zp_eligible(id<MTLTexture> mt) {
     MTLTextureType tt = mt.textureType;
     return (mt.usage & MTLTextureUsageRenderTarget) && mt.mipmapLevelCount == 1 && mt.arrayLength == 1 && (tt == MTLTextureType2D || tt == MTLTextureType2DMultisample);
 }
+// kid-with-sword-remake L10.1: the zeros of a new render target in GPU-only memory are cleared in the frame's own command buffer, in a render pass of their own, when no pass is
+// open (between passes, or while one opens: rp_begin_ex_'s own clears run there too), instead of in an upload batch. Each zeroed target was a copy in the upload batch, a batch
+// of its own when the one before had been committed, and starting one waits until the GPU has run the batch that last used its slot (one of three): on the owner's iPhone 18 Pro
+// (L10, Ocarina of Time's busiest area, 4,550 new targets in 300 frames, 83 % of them made outside a pass's opening) the fill took 443-473 us of the 495-508 us each new target
+// cost, 7.5 ms a frame. A pool the CPU can write keeps the batch: its uploads go ahead of the frame's command buffer, and zeros in that buffer would land after them (a texture
+// the CPU writes after making it, tex_flush_upload). DM_NVN_ZERO_MAIN=0 keeps the batch for every target
+static uint64_t g_zm_main, g_zm_batch;   // zeroed in the frame's command buffer / through an upload batch (the [rtnew] line)
+static int zm_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_ZERO_MAIN"); v = !(e && !strcmp(e, "0")); if (!v) MLOG("DM_NVN_ZERO_MAIN=0: new render targets are zeroed through upload batches"); } return v; }
+static int tex_gpu_only(const tex_t *t, id<MTLTexture> mt) {
+    return t && t->pool && (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) && (mt.usage & MTLTextureUsageRenderTarget) && mt.textureType != MTLTextureType3D;
+}
+static int tex_zero_main(id<MTLTexture> mt) {
+    if (!zm_on() || !g_cb || enc_open() || !atomic_load(&g_sub_thread_set) || !on_sub_thread()) return 0;
+    MTLPixelFormat pf = mt.pixelFormat; MTLTextureType tt = mt.textureType;
+    int depth = pf == MTLPixelFormatDepth16Unorm || pf == MTLPixelFormatDepth32Float || pf == MTLPixelFormatDepth32Float_Stencil8;
+    int stencil = pf == MTLPixelFormatStencil8 || pf == MTLPixelFormatDepth32Float_Stencil8 || pf == MTLPixelFormatX32_Stencil8;
+    if (tt == MTLTextureType3D || pf == MTLPixelFormatX32_Stencil8) return 0;
+    if (g_blit) { enc_b_end(g_blit); g_blit = nil; }
+    NSUInteger slices = mt.arrayLength * (tt == MTLTextureTypeCube || tt == MTLTextureTypeCubeArray ? 6 : 1);
+    for (NSUInteger l = 0; l < mt.mipmapLevelCount; l++) for (NSUInteger y = 0; y < slices; y++) {
+        MTL4RenderPassDescriptor *rp = [MTL4RenderPassDescriptor new];
+        if (!depth && !stencil) { MTLRenderPassColorAttachmentDescriptor *c = rp.colorAttachments[0]; c.texture = mt; c.level = l; c.slice = y;
+            c.loadAction = MTLLoadActionClear; c.storeAction = MTLStoreActionStore; c.clearColor = MTLClearColorMake(0, 0, 0, 0); }
+        if (depth) { MTLRenderPassDepthAttachmentDescriptor *d = rp.depthAttachment; d.texture = mt; d.level = l; d.slice = y;
+            d.loadAction = MTLLoadActionClear; d.storeAction = MTLStoreActionStore; d.clearDepth = 0; }
+        if (stencil) { MTLRenderPassStencilAttachmentDescriptor *st = rp.stencilAttachment; st.texture = mt; st.level = l; st.slice = y;
+            st.loadAction = MTLLoadActionClear; st.storeAction = MTLStoreActionStore; st.clearStencil = 0; }
+        enc_r_end(enc_r_begin(rp));
+    }
+    if (!g_zm_main++) MLOG("new render targets: zeroed in the frame's own command buffer, in a clear pass of their own, when no pass is open (first %lux%lu format %lu; DM_NVN_ZERO_MAIN=0 uses upload batches)", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)pf);
+    return 1;
+}
 // Only for a target tex_mtl_ makes new (its own allocation or a recycled heap's placement): a family heap's zero texture (image_texture) zeroes memory other textures share, and
 // an upgraded texture (tex_upgrade) keeps the copy, so their zeros never wait for a clear of one attachment
-static void tex_zero_fill_rt(id<MTLTexture> mt) {
-    if (g_zp_open && g_zp_n < ZP_MAX && zp_on() && zp_eligible(mt)) { g_zp[g_zp_n++] = mt; return; }
-    tex_zero_fill(mt);
+static void tex_zero_fill_rt(const tex_t *t, id<MTLTexture> mt) {
+    int gpu = tex_gpu_only(t, mt);
+    if (g_zp_open && g_zp_n < ZP_MAX && zp_on() && zp_eligible(mt)) { g_zp_gpu[g_zp_n] = (uint8_t)gpu; g_zp[g_zp_n++] = mt; return; }
+    if (gpu && tex_zero_main(mt)) return;
+    g_zm_batch++; tex_zero_fill(mt);
 }
 // The pending one an attachment shows (the texture or a view of it), taken off the list; nil if none
 static id<MTLTexture> zp_take(id<MTLTexture> a) {
     if (!a || !g_zp_n) return nil;
-    for (unsigned i = 0; i < g_zp_n; i++) if (g_zp[i] == a || (a.parentTexture && g_zp[i] == a.parentTexture)) { id<MTLTexture> t = g_zp[i]; g_zp[i] = g_zp[--g_zp_n]; return t; }
+    for (unsigned i = 0; i < g_zp_n; i++) if (g_zp[i] == a || (a.parentTexture && g_zp[i] == a.parentTexture)) { id<MTLTexture> t = g_zp[i]; g_zp_n--; g_zp[i] = g_zp[g_zp_n]; g_zp_gpu[i] = g_zp_gpu[g_zp_n]; return t; }
     return nil;
 }
 // The end of the attachments: the pending ones no attachment took are zeroed by the copy now, before the pass opens
 static void zp_close(void) {
     g_zp_open = 0;
-    while (g_zp_n) { id<MTLTexture> t = g_zp[--g_zp_n]; g_zp_copied++; tex_zero_fill(t); }
+    while (g_zp_n) { g_zp_n--; id<MTLTexture> t = g_zp[g_zp_n]; g_zp_copied++; if (g_zp_gpu[g_zp_n] && tex_zero_main(t)) continue; g_zm_batch++; tex_zero_fill(t); }
 }
 static void tex_zero_fill(id<MTLTexture> mt) {
     static int warned;
@@ -7659,10 +7693,10 @@ static void rtn_note(const tex_t *t, id<MTLTexture> mt, rtn_time tm) {
             for (uint32_t j = 0; j < g_rtn.nsize && o < sizeof line; j++) o += (size_t)snprintf(line + o, sizeof line - o, " %ux%u format %#x: %llu;", g_rtn.s[j].w, g_rtn.s[j].h, g_rtn.s[j].f, (unsigned long long)g_rtn.s[j].n);
             if (o < sizeof line) o += (size_t)snprintf(line + o, sizeof line - o, " others %llu", (unsigned long long)g_rtn.other_size);
             uint64_t nn = g_rtn.n ? g_rtn.n : 1; double fr = (double)(f - g_rtn.frame0 ? f - g_rtn.frame0 : 1);
-            if (o < sizeof line) snprintf(line + o, sizeof line - o, "; time %.2f ms a frame, %.1f us each: description and shared paths %.1f, allocation %.1f (%llu of them from a recycled heap), res_add %.1f, fill %.1f (pair %llu, storage %llu, zeros %llu, none %llu), publication %.1f; off the submit thread %llu; new targets zeroed by their pass's clear %llu, by the copy %llu, cleared by the game %llu (in all)",
+            if (o < sizeof line) snprintf(line + o, sizeof line - o, "; time %.2f ms a frame, %.1f us each: description and shared paths %.1f, allocation %.1f (%llu of them from a recycled heap), res_add %.1f, fill %.1f (pair %llu, storage %llu, zeros %llu, none %llu), publication %.1f; off the submit thread %llu; new targets zeroed by their pass's clear %llu, by the copy %llu, cleared by the game %llu, zeroed in the frame's command buffer %llu, through upload batches %llu (in all)",
                      g_rtn.ns_all / 1e6 / fr, g_rtn.ns_all / 1e3 / nn, g_rtn.ns_desc / 1e3 / nn, g_rtn.ns_make / 1e3 / nn, (unsigned long long)g_rtn.from_rh, g_rtn.ns_res / 1e3 / nn, g_rtn.ns_fill / 1e3 / nn,
                      (unsigned long long)g_rtn.fill_k[1], (unsigned long long)g_rtn.fill_k[2], (unsigned long long)g_rtn.fill_k[3], (unsigned long long)g_rtn.fill_k[0], g_rtn.ns_pub / 1e3 / nn, (unsigned long long)g_rtn.off_submit,
-                     (unsigned long long)g_zp_cleared, (unsigned long long)g_zp_copied, (unsigned long long)g_zp_game);
+                     (unsigned long long)g_zp_cleared, (unsigned long long)g_zp_copied, (unsigned long long)g_zp_game, (unsigned long long)g_zm_main, (unsigned long long)g_zm_batch);
         }
         memset(&g_rtn, 0, sizeof g_rtn); g_rtn.frame0 = f;
     }
@@ -8884,7 +8918,7 @@ static void *tex_mtl_resolve(const tex_t *ct, int *in_storage, int retired, id<M
             if (mt) { res_add(mt); uint64_t q3 = bp_now(); rtm.res = q3 - q2; int filled = 0;
                 if (bcp_up_fill(t, mt)) rtm.fill_k = 1;   // a side of a compressed-alias pair takes the other side's bytes (bcp_up_fill)
                 else if ((filled = tex_init_fill(t, mt, again))) rtm.fill_k = 2;
-                else { tex_zero_fill_rt(mt); rtm.fill_k = 3; }   // zeroed by the clear of the pass that attaches it when it can be (kid-with-sword-remake L9.7)
+                else { tex_zero_fill_rt(t, mt); rtm.fill_k = 3; }   // zeroed by the clear of the pass that attaches it when it can be (kid-with-sword-remake L9.7)
                 rtm.fill = bp_now() - q3; rtn_made = 1;
                 tex_meta_set(mt, t, filled ? TEX_META_INIT_FILL : TEX_META_GPU_ONLY, 0); } }
         if (!mt) { RED_ONCE(2, "failed to create MTLTexture %ux%u format %#x target %d", t->d.width, t->d.height, t->d.format, t->d.target); return NULL; }
