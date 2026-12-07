@@ -35,8 +35,8 @@ PART = (2 << 30) - (1 << 20)   # a shader image's part (2047 MiB): under 2 GiB, 
 Entry = collections.namedtuple('Entry', 'name path st root off', defaults=(None,))   # st None: a synthetic parent; root: the mapping's source folder; off: a part's offset in path
 
 
-class PartStat:   # a part's stat: the file's, with the part's size
-    def __init__(self, st, size): self._st, self.st_size = st, size
+class PartStat:   # a part's stat: the file's, with the part's size (file_size: the whole file's, which must not change while its parts are packed)
+    def __init__(self, st, size): self._st, self.st_size, self.file_size = st, size, st.st_size
     def __getattr__(self, k): return getattr(self._st, k)
 
 
@@ -150,11 +150,13 @@ class Zip:
         crc, csize, read, c = 0, 0, 0, zlib.compressobj(LEVEL, zlib.DEFLATED, -15) if deflate else None
         with open(e.path, 'rb') as f:
             if e.off is not None: f.seek(e.off)   # a part: its bytes of the file
-            while read < usize and (b := f.read(min(CHUNK, usize - read))):
+            # A whole file is read to its end, so one that grew is caught as upstream does; a part reads its own bytes, and its file must still have the size it had
+            while b := f.read(CHUNK if e.off is None else min(CHUNK, usize - read)):
                 read += len(b); crc = zlib.crc32(b, crc)
                 if c: b = c.compress(b)
                 self.w(b); csize += len(b)
             if c: b = c.flush(); self.w(b); csize += len(b)
+            if e.off is not None and os.fstat(f.fileno()).st_size != e.st.file_size: read = -1
         if read != usize: sys.exit(f'[RED] pack_ipa: {e.path} changed size while it was packed')
         if c and csize >= usize:   # not smaller: stored instead
             self.f.seek(h[0]); self.f.truncate(); self.pos = h[0]; return self.stream(e, False)
