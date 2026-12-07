@@ -8,8 +8,9 @@
 #   default   a value (a toggle's: 1 on, 0 off); DM_GAME_<NAME>: the host's own default from the game profile (game_profile.h, game.py); build:<VAR>: the IPA build's setting (build_ipa.sh)
 #             <ios>|<mac> selects the platform's default before resolving a profile macro or build variable
 #   shown     always; DM_GAME_<NAME>!=<value> or ==<value>; fixups:<KEY>: main's rewriter table has that key (a stub in the game's build, patch_nso.py); languages>1 (more than one to pick, so also when the control data lists none); gfxapi:<API>: the packer's GFXAPI;
-#             mac-mic: a Mac app whose modules import the supported polling InputStream API;
+#             mac-mic: a Mac app whose modules import a supported audio input open (polling or event-based InputStream, or legacy AudioIn);
 #             vi-hdr: main or an NRO imports nn::vi::QueryDisplayHdrStatus, as loader.c dm_game_imports reads them (the game can render HDR itself; HDR's Game's HDR is listed only with it);
+#             vi-res: main or an NRO imports nn::vi::QueryDisplayBufferMaxResolution, or nn::vi::ListDisplays on a Switch 2 SDK (spec: Ounce in sdk / subsdk*, as loader.c dm_sdk_ounce reads them);
 #             platform:<ios | mac>: the app's platform (SETTINGS_PLATFORM, ios when unset), for a switch only that platform's front end reads
 #   section   Game, Controls or Performance: a heading on the single settings screen. Rows appear in table order within each section
 #             Reset to tested defaults clears all launcher choices; values fixed by an env file stay
@@ -18,6 +19,7 @@
 #             level=basic  a setting a front end shows first;  needs=<VAR>=<value>  a sub-setting, drawn only while the row that sets <VAR> has that value
 DM_FRAME_MODE	choice	0=60 fps,4=40 fps (120 Hz screens)?fixups:FRAME_STEP_120,1=30 fps steady,2=30 fps + frame generation,3=60 fps + frame generation (experimental)	build:DM_FRAME_MODE_DEFAULT:0	DM_GAME_FPS_TARGET!=0	Game	Frame rate mode	60 fps is the default (as HookLink 1.5.1 ran). 30 fps + frame generation draws a steady 30 and the screen shows 60, cooler and smoother than 60 fps on most iPhones. 30 fps steady runs coolest. 40 fps (HookLink X4, on a 120 Hz screen) holds each frame 25 ms: smoother than 30, cooler than 60. Frame generation draws at that rate and shows twice as many frames (60, or 120 on a 120 Hz screen), with a little more input delay. A mode sets Frame rate, Frame generation and Hold frames when late for you.	level=basic
 DM_FPS_TARGET	choice	30=30 fps,40=40 fps?fixups:FRAME_STEP_120,60=60 fps,120=120 fps?DM_GAME_FPS_MAX==120	DM_GAME_FPS_TARGET	DM_GAME_FPS_TARGET!=0	Game	Frame rate		level=basic
+DM_VARIABLE_STEP	toggle	-	0	fixups:FRAME_STEP_VARIABLE	Game	Variable frame rate	Advances the game by the time each frame took. Heavy scenes can run between 30 and 60 fps.	needs=DM_FPS_TARGET=60
 DM_FRAMEGEN	toggle	-	0	gfxapi:nvn	Game	Frame generation	Shows 60 frames a second while the game draws 30: MetalFX makes a frame between each two. Less work and heat than 60 fps, with more input delay than real 60; fast motion can smear.	needs=DM_FPS_TARGET=30
 DM_DYNAMIC_RESOLUTION	toggle	-	build:DM_DYNRES_DEFAULT:0	fixups:DYNAMIC_RESOLUTION	Game	Dynamic resolution	Lets the game lower its resolution under load, which keeps the frame rate up in busy areas. Turn off for a steadier, sharper picture on a fast iPhone.
 DM_RENDER_SCALE	range	0.5:1.0:0.05	1.0	fixups:RENDER_SCALE	Game	Render scale		level=basic
@@ -26,31 +28,43 @@ DM_SHADOW_SCALE	choice	1=Full,0.5=Half,0.25=Quarter	0.5|1	gfxapi:nvn	Game	Shadow
 DM_NDVE_LITE	toggle	-	1	gfxapi:nvn	Game	Light movies	The title and opening movies skip the game's movie sharpening, which takes about 15 ms of GPU a frame and kept the title screen under 60 fps. A slightly softer movie. Off: the movies as the game makes them.
 DM_PRESET	toggle	potato/standard	0	DM_GAME_POTATO_N!=0	Game	Potato mode	The lightest the game can run, for older or smaller iPhones and long sessions: the 3D picture at 25 %, frame generation's in-between frames at half size, and memory savers (pipelines warmed into the system's cache instead of kept, shared textures let go sooner). The rows it sets are locked while it's on.
 DM_OPMODE	choice	1=Docked,0=Handheld	DM_GAME_OPMODE	always	Game	Console mode		level=basic
+DM_DISPLAY_RES	choice	auto=Automatic,720=720p,1080=1080p,1440=1440p,2160=4K	auto	vi-res	Game	TV resolution	Higher renders more pixels: slower and warmer.	needs=DM_OPMODE=1
 DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling	Uses more GPU time and can increase heat.
 DM_UPSCALER	choice	game=Game's own,metalfx=MetalFX	metalfx	DM_GAME_UPSCALER_N!=0	Game	Game's upscaler	MetalFX is the default in HookLink: Apple's scaler takes far less GPU time than the game's own network on an iPhone (HookLink issue 3: an iPhone 17 Pro ran 30 fps + frame generation at 14-20 ms of GPU with it)
 DM_HDR	choice	0=Off,1=BT.2446,2=Game's HDR?vi-hdr	0	always	Game	HDR	Brighter picture on an HDR (EDR) screen. A brighter screen uses more power.
 DM_NVN_ANISO	choice	0=Game default,2=2x,4=4x,8=8x,16=16x	0	platform:mac&gfxapi:nvn	Game	Texture filtering	Sharper ground and walls seen at an angle. 16x costs little on a Mac.
 DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
 DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
-DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	fit	always	Game	Picture	Fill crops the game's 16:9 picture to cover the screen. Health bars, subtitles or maps near the edges can be cut off. A full-screen picture without cropping needs a patch for each game.
+DM_PAUSE_ON_FOCUS_LOSS	toggle	-	0	platform:mac	Game	Pause when the game window loses focus	Suspends the game, graphics, and audio until its window is active again.
+DM_VIEWPORT_CUSTOM	toggle	-	0	platform:ios	Game	Custom viewport	Sizes and moves the landscape picture while keeping its shape and the touch controls in place.
+DM_VIEWPORT_SCALE	range	0.60:1.00:0.05	1.00	platform:ios	Game	Picture size	Relative to Fit, in landscape.	needs=DM_VIEWPORT_CUSTOM=1
+DM_VIEWPORT_X	range	-1.00:1.00:0.25	0	platform:ios	Game	Horizontal position	Negative moves left; positive moves right.	needs=DM_VIEWPORT_CUSTOM=1
+DM_VIEWPORT_Y	range	-1.00:1.00:0.25	0	platform:ios	Game	Vertical position	Negative moves up; positive moves down.	needs=DM_VIEWPORT_CUSTOM=1
 DM_ROTATION	choice	auto=Automatic,landscape=Landscape,portrait=Portrait	auto	platform:ios	Game	Rotation
 DM_SHOW_FPS	toggle	-	build:DM_SHOW_FPS	platform:ios	Game	Frame-rate counter
 DM_SHOW_HEAT_BATTERY	toggle	-	0	platform:ios	Game	Heat and battery	Adds the phone's heat and the battery with the play time it leaves under the frame rate.	needs=DM_SHOW_FPS=1
 DM_FRAMEGEN_SCALE	choice	1=Full,0.75=Lighter	build:DM_FRAMEGEN_SCALE_DEFAULT:1	gfxapi:nvn	Game	Frame generation size	Lighter makes the in-between frames at 0.75 of the picture's size, and MetalFX scales the picture back up: about half of frame generation's GPU time, for a slightly softer picture, the HUD too. Recommended: Full; Lighter if frames drop in busy areas.	needs=DM_FRAMEGEN=1
 DM_FRAMEGEN_MV	toggle	-	1	gfxapi:nvn	Game	Frame generation motion search	Finds how the picture moved, so fast camera turns are placed better. Off makes the in-between frames much cheaper (about a third of the GPU time on an iPhone 17 Pro) with softer fast motion: try it if 30 fps + frame generation drops frames.
+DM_FRAMEGEN_ENGINE	choice	metalfx=MetalFX,warp=Warp	metalfx	gfxapi:nvn	Game	Frame generation engine	MetalFX: Apple's frame interpolator, given the motion HookLink finds; its HUD stays steady. Warp: nxnative's own engine, plain Metal compute, for comparison or if MetalFX's frames look wrong in a game. A GPU without MetalFX's interpolator uses Warp. Recommended: MetalFX.	needs=DM_FRAMEGEN=1
 DM_TOUCH_HAPTICS	toggle	-	1	platform:ios	Controls	Touch feedback
 DM_MIC	toggle	-	0	platform:ios	Controls	Microphone	Lets a game that listens hear you, such as playing the ocarina by humming or whistling the notes. iOS asks for the microphone once; the game's sound then plays through an audio session that also records. Recommended: on to play the ocarina by voice.
 DM_MIC_GAIN	range	1:8:0.5	4	platform:ios	Controls	Microphone sensitivity	How much the microphone is raised before the game hears it, so quiet humming and whistling reach the ocarina's notes. Lower it if loud notes clip.	needs=DM_MIC=1
 DM_PAD_THEME	choice	0=Classic,1=Forest,2=Glass	DM_GAME_PAD_THEME	platform:ios	Controls	Touch controls style	The colours of the on-screen controls.
 DM_PAD_OPACITY	range	0.2:1:0.05	1	platform:ios	Controls	Touch controls opacity	How see-through the on-screen controls are, from 20 % to fully drawn. Takes effect the next time the game starts.
 DM_PAD_AB	choice	nintendo=Nintendo (A right / B bottom),xbox=Xbox / PlayStation (A bottom / B right)	nintendo	always	Controls	A/B buttons
+DM_MENU_BUTTON	choice	dim=Dimmed,fade=Auto-hide,off=Off	dim	platform:ios	Controls	Menu button
 DM_RUMBLE	toggle	-	1	always	Controls	Game rumble		level=basic
-DM_RUMBLE_GAIN	range	0:3:0.1	1.0	always	Controls	Rumble strength		needs=DM_RUMBLE=1
+DM_RUMBLE_GAIN	range	0:16:0.5	1.0	always	Controls	Rumble strength		needs=DM_RUMBLE=1
 DM_RUMBLE_MIN	range	0:0.9:0.05	0	always	Controls	Rumble cutoff
 DM_PAD_PRESS_TO_JOIN	toggle	-	0	always	Controls	Press a button to join
+DM_KBD_PLAYER	choice	default=Shared,separate=Separate,each=Per keyboard	default	platform:mac	Controls	Keyboard mode	Shared: All keyboards and the first controller play as one player. Separate: All keyboards share one separate player, joining on their first mapped key press. Per keyboard: Each physical keyboard joins as its own player on its first mapped key press. Combine with Press a button to join to choose player order across keyboards and controllers. Per keyboard requires macOS Input Monitoring (applied after restarting the app; uses Separate until granted).
+DM_PAD_BACKGROUND	toggle	-	0	platform:mac	Controls	Controllers in the background	Controllers keep playing the game while another window is in front. The keyboard and the mouse still stop.
+DM_STICK_DEADZONE_L	choice	default=Default,0=Off,5=5%,10=10%,15=15%,20=20%,25=25%,30=30%,40=40%,50=50%	default	always	Controls	Left stick dead zone
+DM_STICK_DEADZONE_R	choice	default=Default,0=Off,5=5%,10=10%,15=15%,20=20%,25=25%,30=30%,40=40%,50=50%	default	always	Controls	Right stick dead zone
 DM_SW2	toggle	-	0	always	Controls	Switch 2 controllers	Plays Joy-Con 2 and Pro Controller 2 over Bluetooth: hold Sync on one during the game to pair it (on iPhone and iPad, after each start). The system asks once for Bluetooth access.
 DM_WIDE_VIEW	toggle	-	0	platform:ios	Game	Wide view (experimental)	Fills the whole iPhone screen with a wider 3D view; the HUD, menus and movies stay 16:9 in the middle. Experimental: slower and warmer (about a fifth more pixels). On an unfolded iPhone Duo or an iPad it fills the squarer screen with a taller view instead (not tested yet; the HUD is a little narrow there). Takes effect the next time the game starts.
 DM_WIDE_HUD	toggle	-	1	platform:ios	Game	Wide view: HUD in the middle	Keeps the HUD, menus and movies at their 16:9 shape in the middle of the wider picture. Off spreads them over the whole screen.	needs=DM_WIDE_VIEW=1
+DM_NETWORK	toggle	lan/off	0	always	Controls	LAN play	Finds other players on the same Wi-Fi. For Ethernet, enter peer addresses. The system asks for local network access when this is turned on. If a player does not appear, add their address.	level=basic
 DM_SCREEN_ASPECT	choice	auto=Match screen?platform:ios,1.6=MacBook (16:10)?platform:mac,1.43=iPhone Duo screen (1.43:1),0=16:9 (Switch)	auto|0	fixups:SCREEN_ASPECT	Game	Picture shape	Taller shapes render more pixels and can increase GPU time and heat.
 DM_NVN_RC_STALE	toggle	-	build:DM_RC_STALE_DEFAULT:0	gfxapi:nvn	Performance	Skip hidden objects	Objects the game found hidden last frame (behind hills, walls) are not drawn while this frame's answer is on its way. Saves GPU time in Hyrule Field, but in Ocarina of Time it can draw Link, horses and grass in view as pale-blue blocks: the game moves its visibility tests between frames.
 DM_NVN_OCC_GPU	toggle	-	0	gfxapi:nvn	Performance	GPU occlusion	Experimental: lets the GPU skip objects hidden behind others when the phone has not yet learned whether they are, mostly grass and trees behind Hyrule Field's hills. Off by default: with it on, some phones flickered and closed after area changes.
@@ -63,7 +77,8 @@ DM_MIC_GAIN	range	1:8:0.5	4	mac-mic	Controls	Microphone gain		needs=DM_MIC=1
 DM_PRESENT_SNAP	toggle	-	DM_GAME_PRESENT_SNAP	gfxapi:nvn	Performance	Frame buffering	Up to one frame more display latency.
 DM_PSO_MTL4	toggle	-	DM_GAME_PSO_MTL4|1	gfxapi:nvn	Performance	Metal 4 pipelines	Keeps a pipeline archive; uses more memory.
 DM_PSO_PREBUILD	toggle	-	1	gfxapi:nvn	Performance	Pipeline prebuild	The first start waits a few minutes for it, once.	needs=DM_PSO_MTL4=1
-DM_NVN_ENC_THREAD	toggle	-	1|DM_GAME_ENC_THREAD	gfxapi:nvn	Performance	Encode thread
+DM_PSO_WARM_MAX	choice	0=No limit,3000=3000,6000=6000,12000=12000,20000=20000,30000=30000	0	gfxapi:nvn	Performance	Startup shader limit	Caps how many shaders prepare before the first frame (your device's list warms first and memory limits still stop prewarm early even with No limit). Lower values save startup time and memory, with more shader compilation during play.
+DM_NVN_ENC_THREAD	toggle	-	1	gfxapi:nvn	Performance	Encode thread
 DM_NVN_TEX_MIP_SKIP	toggle	512/0	1|0	gfxapi:nvn	Performance	Texture memory saver	Large textures are made without their sharpest detail level: about a quarter of their memory and shorter area loads, slightly softer up close. On by default on iPhone (kid-with-sword-remake L7).
 DM_FPS_HOLD	toggle	on/off	DM_GAME_FPS_HOLD	DM_GAME_FPS_TARGET!=0	Performance	Hold frames when late
 DM_FRAME_DELTA	toggle	-	1	fixups:FRAME_STEP_120	Performance	Measured game step	The game moves by the time each frame really took, so it keeps its normal speed when a frame is late. Turn it off for a steady 30 fps on a phone that cannot hold the frame rate in busy places (HookLink issue 3): the game then slows down a little with the frame rate instead. Recommended: on.

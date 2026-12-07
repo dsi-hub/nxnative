@@ -1,14 +1,14 @@
-// Launcher: the settings screen shown before the game starts (front_ios.m dm_show_launcher). Its settings come from the app's dm/launcher.json (an app of several programs: dm/p<N>/launcher.json), which build_ipa.sh writes for this game
-// from dm/games/settings.tsv (dm/games/settings.py): each sets an environment variable the host reads when the game starts. A variable an env file set (Documents/env.txt, the bundle's
-// dm/env.txt; main.m lists them in DM_ENV_FILE_KEYS) is shown but kept. All settings share one screen, grouped by section (rows: LauncherRow.swift). Choices that differ from the game's default are kept
-// in UserDefaults; Reset to tested defaults shows the defaults, and Play then forgets them. DM_LAUNCHER=0 in Documents/env.txt starts the game at once with the saved choices; DM_SAVED_CHOICES=0 ignores them (and keeps them)
+// Launcher: the settings screen shown before the game starts (front_ios.m dm_show_launcher). Its settings come from the app's dm/launcher.json (an app of several programs: dm/p<N>/launcher.json),
+// which build_ipa.sh writes for this game from dm/games/settings.tsv (dm/games/settings.py): each sets an environment variable the host reads when the game starts. A variable an env file set
+// (Documents/env.txt, the bundle's dm/env.txt; main.m lists them in DM_ENV_FILE_KEYS) is shown but kept. Shares the Switch-style card/row system and Basic/Advanced split with the Mac settings
+// window (LauncherRow.swift). Choices that differ from the game's default are kept in UserDefaults; Reset to Tested Defaults shows the defaults, and Play then forgets them. DM_LAUNCHER=0 in
+// Documents/env.txt starts the game at once with the saved choices; DM_SAVED_CHOICES=0 ignores them (and keeps them).
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import os
 
 private func info(_ key: String) -> Any? { Bundle.main.object(forInfoDictionaryKey: key) }
-
 
 /// Cloud saves: an iCloud Drive folder shared with the Mac app (chosen in its settings window's
 /// Cloud saves too). The host brings the save in from there when the game starts and
@@ -350,6 +350,7 @@ private struct LauncherView: View {
                 chrome(g.size)
             }
         }
+        .background(Surface.ground.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .sheet(isPresented: $bgOpen) { HLBackgroundPicker(bg: bgs) { bgOpen = false } }
         .sheet(isPresented: $resOpen) {
@@ -973,13 +974,15 @@ private struct LauncherView: View {
         } catch { fputs("launcher: save backup failed: \(error.localizedDescription)\n", stderr) }
     }
     private func start() {
+        dm_cloud_saves_env()   // DM_SAVE_SYNC from the picked folder, as the game's mount will read it (front_ios.m calls it again at the start)
+        let folder = getenv("DM_SAVE_SYNC").map { String(cString: $0) }
+        guard let folder, SaveSyncReport.syncEnabled(folder) else { go(nil); return }
         check += 1; checking = true; asking = nil
         let mine = check
-        dm_cloud_saves_env()
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Self.compare()
+            let r = Self.compare(folder: folder)
             DispatchQueue.main.async {
-                guard checking, check == mine else { return }
+                guard checking, check == mine else { return }   // the player played without it
                 checking = false
                 switch SaveSyncReport.step(r) {
                 case .play(let choice): go(choice)
@@ -988,18 +991,28 @@ private struct LauncherView: View {
             }
         }
     }
-    private static func compare() -> SaveSyncReport? {
-        guard let save = getenv("DM_SAVE") else { fputs("launcher: save sync: no DM_SAVE\n", stderr); return nil }
+
+    /// Blocks while the cloud's file downloads (SaveSyncReport.waitMs at most). nil: no report (the host then decides as it always did)
+    private static func compare(folder: String) -> SaveSyncReport? {
+        // getenv, not ProcessInfo.environment: main.m sets DM_SAVE and applies env.txt after that snapshot
+        let slot = AccountUsers.effectiveSlot()
+        guard let save = AccountUsers.saveDir(slot: slot) else { fputs("launcher: save sync: no DM_SAVE\n", stderr); return nil }
         var buf = [CChar](repeating: 0, count: 1024)
-        guard save_sync_report(save, dm_save_title(), nil, SaveSyncReport.waitMs, &buf, buf.count) == 0 else {
-            fputs("launcher: save sync: no report on \(String(cString: save))\n", stderr); return nil
+        let r = save.withCString { savePtr in
+            folder.withCString { save_sync_report_user(savePtr, dm_save_title(), $0, Int32(slot), SaveSyncReport.waitMs, &buf, buf.count) }
+        }
+        guard r == 0 else {
+            fputs("launcher: save sync: no report on \(save)\n", stderr)
+            return nil
         }
         let line = String(cString: buf)
         fputs("launcher: save sync: \(line)\n", stderr)
         return SaveSyncReport(line: line)
     }
+
     private func go(_ choice: String?) {
         asking = nil
+        AccountUsers.applyToEnv()
         if let choice { setenv("DM_SAVE_SYNC_CHOICE", choice, 1); fputs("launcher: DM_SAVE_SYNC_CHOICE=\(choice)\n", stderr) }
         play()
     }
@@ -1046,6 +1059,8 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
         host = nil
         ModStore.applyEnv()   // DM_MODS: the mods that are on (Mods.swift)
         model.apply()
+        LanPlay.finish()
+        host = nil
         h.dismiss(animated: false) { done() }
     }
     let h = DmHostingController(rootView: view)

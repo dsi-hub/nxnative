@@ -1,4 +1,4 @@
-// The in-game menu: GameMenu.swift builds it, the gamepad's menu button at the top centre opens it (DmGamepad.m). It holds the controller layout and the launcher
+// The in-game menu: GameMenu.swift builds it, and the gamepad's menu button opens it (DmGamepad.m). It holds the controller layout and the launcher
 // settings the running game takes at once (front_ios.m dm_setting_live); the other settings stay on the settings screen before the game starts.
 #pragma once
 #include <stdbool.h>
@@ -7,6 +7,7 @@
 extern "C" {
 #endif
 void *dm_game_menu(void);   // GameMenu.swift: a retained UIMenu, rebuilt each time it opens
+void front_screenshot_take(void);   // front_ios.m: clean async screenshot of the next presented frame → Photos (fallback: DM_ALBUM_DIR / Documents/album)
 int dm_pad_layout(void);   // DmGamepad.m: 0 = 2D, 1 = 3D, 2 = Tap, 3 = Native, 4 = Custom (the player's own places and sizes on Native)
 bool dm_pad_layout_offered(int layout);   // Tap only in handheld mode
 void dm_pad_custom_edit(void);   // DmGamepad.m: the Custom layout's edit mode (drag to move, Smaller / Bigger, Reset, Done)

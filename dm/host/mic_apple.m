@@ -36,6 +36,7 @@ void dm_mic_prepare(void) {
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static AVAudioEngine *g_engine; static double g_rate; static int g_channels; static _Atomic int g_failed;
 
+void dm_audio_input_platform_listen(void) { }   // iOS: the route-change notification in start covers device changes
 int dm_audio_input_platform_device_available(void) { return dm_mic_available(); }
 int dm_audio_input_platform_prepare(void) { return dm_mic_available() ? 0 : -1; }
 int dm_audio_input_platform_start(void) {
