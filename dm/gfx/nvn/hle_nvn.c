@@ -2458,6 +2458,9 @@ uint64_t dm_nvn_frame_count(void) { return g_frame; }
 // wait and the host's own threads), once per stall; the next stall after frames came back logs again, up to 4 times. A picture that stays stuck with nothing said (HookLink's Master
 // Sword white screen) left nothing to go on; DM_STALL_DUMP=0 turns this off
 __attribute__((weak)) void svc_thread_dump_live(void) {}   // the host's (hle_thread.c) replaces this; the graphics tests link no host threads
+// kid-with-sword-remake L10.4: nor while the app is out of focus (the front end's focus state 2 or 3: Control Center, the app switcher), counted again from when it comes back:
+// the game pauses for its focus notification (Ocarina of Time waits in oe::PopMessage) while graphics run, and an L10.4 log took that pause for a stall
+int dm_focus_now(void);
 static void *stall_watch(void *p) {
     (void)p;
     uint64_t last = 0; int still = 0, dumped = 0, n = 0;
@@ -2465,7 +2468,7 @@ static void *stall_watch(void *p) {
         sleep(1);
         uint64_t f = atomic_load_explicit(&g_frame, memory_order_relaxed);
         pthread_mutex_lock(&g_susp_mu); int susp = g_susp; pthread_mutex_unlock(&g_susp_mu);
-        if (f != last || susp || f < 300) { last = f; still = 0; dumped = 0; continue; }
+        if (f != last || susp || f < 300 || dm_focus_now() != 1) { last = f; still = 0; dumped = 0; continue; }
         if (++still >= 5 && !dumped && n < 4) {
             dumped = 1; n++;
             LOG("[nvn] [RED] stall: no frame for %d s at frame %llu with graphics running: the game's threads as they stand (DM_STALL_DUMP=0 turns this off)", still, (unsigned long long)f);
